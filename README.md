@@ -6,6 +6,17 @@ For the detailed documentation index, artifact provenance, and historical benchm
 
 ---
 
+## Formal verification experiments
+
+In Aether, agents propose changes and the repository decides which ones to accept. What happens if an agent proves that its code follows a specification, but the specification gets the request wrong?
+
+- **[Replay the three-agent experiment](https://github.com/hehamalainen/aether-blind-challenge)**. Two agents independently translated the same English request into mathematics. Aether caught a deliberately flawed rule that passed all five examples. [Verus](https://github.com/verus-lang/verus) proved that the original two formulations agreed for every input and that the Rust implementation satisfied both. Both agents could still have misunderstood the same sentence.
+- **[Run AnTT on Apple Silicon](https://github.com/hehamalainen/antt-macos)**. Our earlier work on Aether’s edit history used [Anthropic’s Rattle and AnTT](https://github.com/anthropics/rattle). Our fork adds Mac support for the second AnTT proof checker and the proof cache. The first checker already ran on macOS.
+
+These are separate research projects. The replay checks saved source files locally. We ran the live workflow in a test repository. Installing this prototype does not enable automatic proof checks.
+
+---
+
 ## 1. Architectural Motivation vs. Measured Scope
 
 ### Architectural Motivation
