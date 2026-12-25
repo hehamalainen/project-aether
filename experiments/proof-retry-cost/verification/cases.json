@@ -1,0 +1,36 @@
+{
+  "original_search_file_sha256": "d14474fba66d37add2aa87970367bf44f6ff67d7c67befdcc0b289b843eecd9b",
+  "programs": {
+    "r1": {
+      "assertion_source": "0708319ac31a3fbacc3022dd8774d8c8af0982cb3cbc00c2cb82f84b9ce833a9",
+      "attempted": [
+        "190dfa8ad66b6f248485f2dcc0bce15e8b93163815a5b32f23e57d418900f64e",
+        "b5748bc5a7ff35e37a7ae09ca6a57b8c9a24492c4c28b35a8abe9da787b4bbaf"
+      ],
+      "draft": {
+        "body": "let attempts: u32 = retries(a, b, c) as u32;\nlet cost: u32 = b as u32;\nlet charged: u32 = attempts * cost;\nlet available: u32 = capacity(a, b, c) as u32;\nlet total: u32 = if charged > available { available } else { charged };\ntotal as u8",
+        "spec": "if s_retries(a, b, c) * (b as int) > s_capacity(a, b, c) { s_capacity(a, b, c) } else { s_retries(a, b, c) * (b as int) }"
+      },
+      "failed": "190dfa8ad66b6f248485f2dcc0bce15e8b93163815a5b32f23e57d418900f64e",
+      "rule": "products",
+      "verified": "e1e5ec7700cfb994e86b56d1c0466a3a830af0b083f8a659b56f4068918d7300",
+      "verified_result": "18 verified, 0 errors"
+    },
+    "r2": {
+      "assertion_source": "2522203b8e54fa219717c24cdb070dd75656b5daa39a5509681dc8619714b712",
+      "attempted": [
+        "842e929e466bc3e52987998709aed0c45ca545bca8cf1b576f81501b2609446f",
+        "231633033806b87604485c8634bee0c405db4b9d3775a6c573b0eaa08229a6a0"
+      ],
+      "draft": {
+        "body": "let attempts: u16 = retries(a, b, c) as u16;\nlet cost: u16 = b as u16;\nlet cap: u16 = capacity(a, b, c) as u16;\nlet charge: u16 = attempts * cost;\nif charge > cap { cap as u8 } else { charge as u8 }",
+        "spec": "if (s_retries(a, b, c) * (b as int)) > s_capacity(a, b, c) { s_capacity(a, b, c) } else { s_retries(a, b, c) * (b as int) }"
+      },
+      "failed": "842e929e466bc3e52987998709aed0c45ca545bca8cf1b576f81501b2609446f",
+      "rule": "products",
+      "verified": "2ad3f0a0ea28789cbe10a5082491fc8e8733f65a5fdf393f98d248aa38d005db",
+      "verified_result": "18 verified, 0 errors"
+    }
+  },
+  "search_core_sha256": "93f4cc188707b572ac3bcd30c5c030e0b9770d61c59604bd4d554afac79aeb22"
+}

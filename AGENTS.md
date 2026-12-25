@@ -31,6 +31,10 @@
 - Run Rust tests (Postgres profile): `DATABASE_URL=postgres://localhost/postgres cargo test --workspace --no-default-features --features db-postgres`
 - Run Rust linter: `cargo clippy --workspace --all-targets --all-features`
 
+### Offline proof experiment
+
+Run `python3 -B experiments/proof-retry-cost/audit.py` for the six token comparisons. Run `python3 -B experiments/proof-retry-cost/verification/replay.py` to reconstruct the two proof edits or add `--verus /absolute/path/to/verus` to verify them. See the [experiment guide](experiments/proof-retry-cost/README.md) for scope and toolchain details. These commands do not call models.
+
 ### Long-Run Soak Policy
 
 - Treat long soaks as single-purpose night runs on this shared MacBook.
