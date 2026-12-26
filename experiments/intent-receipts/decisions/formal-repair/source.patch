@@ -1,0 +1,3129 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index d8961cac64364becc1db6adc395e4d171b80d0e6..f8694258438d969c42a9ebe8524955c7c9691680 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -27,6 +27,7 @@
+ ### Rust Workspace Setup & Commands
+ 
+ - Build Rust workspace: `cargo build --workspace`
++- Promotion receipts in the Rust workspace use `cargo run -p cli -- receipt --repo REPO_ID --proposal-id PROPOSAL_ID [--json] [--evidence]`. A GET to `/v1/repos/{repo_id}/proposals/{proposal_id}/receipt` reads the decision and `/receipt/evidence` returns the full record. Both database profiles migrate an isolated failed-attempt archive. The original promotion result is fixed before the receipt archive is written. See [the receipt contract](SPEC.md) for proof boundaries and tests.
+ - Run Rust tests (SQLite/default): `cargo test --workspace`
+ - Run Rust tests (Postgres profile): `DATABASE_URL=postgres://localhost/postgres cargo test --workspace --no-default-features --features db-postgres`
+ - Run Rust linter: `cargo clippy --workspace --all-targets --all-features`
+diff --git a/SPEC.md b/SPEC.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..975d0d4a3b9af18cb9b9c21e8e922993a25fbad9
+--- /dev/null
++++ b/SPEC.md
+@@ -0,0 +1,187 @@
++# A promotion receipt for one proposal
++
++> Let agents ask Aether for a short promotion receipt. Tell me whether my change made it in, which revision it reached, or why it didn’t. Keep the full evidence available and never change what gets promoted.
++
++## Observable answer
++
++For a repository `r` and proposal `p`, use one committed database snapshot per
++request. Missing pairs return 404. Answer the historical question from promotion
++records. A proposal's current status and the current head can both change.
++A failed attempt can even leave a snapshot and gate results without promoting
++anything. The receipt always includes the recorded proposal status.
++
++Let `P` contain all of r's promotion rows in increasing order of destination
++sequence, creation time and promotion ID. For each row, decode the included and
++excluded JSON arrays independently as lists of strings. Membership means exact
++string equality. Invalid lists witness nothing. Indicate an incomplete history
++if a promotion list failed to decode. A negative answer means there is no
++confirmed inclusion in this snapshot.
++
++```text
++I = { i | 0 ≤ i < |P| and p occurs in P[i].included }
++X = { i | 0 ≤ i < |P| and p occurs in P[i].excluded }
++A = { INGESTED, PENDING, EVALUATING }
++made_it_in ⇔ I ≠ ∅ ⇔ outcome = promoted ⇔ revision exists ⇔ reason absent
++in_progress ⇔ I = ∅ and status ∈ A
++not_promoted ⇔ I = ∅ and status ∉ A
++```
++
++For nonempty I use the first reached revision, P[min I]. Copy its promotion ID,
++destination head ID and sequence together. Mark it current exactly when both
++head ID and sequence equal r's current pair. A subsequent exclusion, a later
++promotion or a changed status cannot erase an earlier confirmed inclusion.
++The revision identifies a recorded promotion, with no claim about whether its
++content survived subsequent edits or which CRDT frontier is now preferred.
++
++## Reasons without a confirmed inclusion
++
++| Status | Priority, highest first |
++|---|---|
++| PROMOTED | Missing promotion record |
++| QUARANTINED | Quarantined |
++| SUPERSEDED | Resolved conflict with another winner or recorded overlap, then generic supersession |
++| REJECTED | Recorded application or gate rejection, then a failed or errored gate, then X nonempty, then generic rejection |
++| Member of A | Failed or errored gate, then X nonempty, then awaiting promotion |
++
++Only recognize Aether's specific status event types and reason formats. A
++failure in the history is an observation about an attempt. A failed gate may
++be optional or older than another attempt. The short answer must avoid
++attributing causality beyond the records. Never infer a particular winner from
++the absence of conflict data. A gate belongs to p when its proposal ID equals p,
++or when its proposal ID is null and its snapshot includes p. A gate explicitly
++assigned to another proposal is never p's gate.
++
++## Read and evidence contract
++
++`GET /v1/repos/{repo_id}/proposals/{proposal_id}/receipt` returns the short
++answer and an `evidence_url`. It includes exactly one of `revision` and `reason`.
++The number of fields and size of the explanatory text are bounded independently
++of history size, log length and change size. Identifiers remain lossless.
++`?include_evidence=true` adds a full evidence object without changing the
++decision in that snapshot. `/receipt/evidence` returns the evidence object alone.
++A later request can of course observe a newer snapshot.
++
++Keep the stored proposal, including and excluding promotions with original
++evidence strings, their head and operation records, attributable gates,
++relevant snapshots, proposal events and conflicts accessible from this route.
++These are persisted records. File contents and unrecorded transient work are
++outside this interface. The GET handlers remain read-only and use the existing
++authentication and repository scope. The post-evaluation revision below adds a
++separate durable record for failed evaluations that the existing promotion
++path discards.
++
++## Post-evaluation revision for discarded failures
++
++A concrete counterexample changed the original reading. A required gate can
++fail on a pending proposal, the fallback can fail too, and the orchestrator
++can return an error before a promotion, snapshot or gate result is committed.
++Two histories then have identical database inputs to a receipt query. One was
++never tried and the other failed. No read-only query on those inputs can
++distinguish them. Preserve the observed gate records at the producer.
++
++Let a failed evaluation a consist of its repository, workspace snapshot ID,
++stage, actual proposal IDs M(a), optional direct attribution D(a) and the
++ordered gate results G(a). M(a) is the evaluated group after overlap filtering
++for the initial attempt and the single tested proposal for a fallback. It must
++never default to all requested IDs. The runner gives each result in one
++evaluation the same direct attribution. An attempt can explain p exactly when
++
++```text
++relevant(a,p) ⇔ p ∈ M(a) and (D(a) is absent or D(a) = p)
++failure(a,p) ⇔ relevant(a,p) and ∃ g ∈ G(a) with status FAIL or ERROR
++```
++
++Only evaluations declined by the existing required-gate check or a zero policy
++score with an actual failure qualify for new storage. Preserve every result of
++such an evaluation, including earlier passes, logs, commands, exit codes and
++timestamps as the runner produced them. Keep initial and fallback attempts
++separate. Retain the original gate result IDs and snapshot IDs. An evaluation
++workspace ID supplies provenance without creating a canonical snapshot.
++Successful, optional-only or never-run gates cannot generate a failed attempt
++merely because a request was rejected.
++
++Add the existential failure above to the original gate signal. In particular,
++a pending proposal without a promotion now has reason `gate_failed` after a
++recorded failure. A CRDT rejection can have the same reason with its recorded
++terminal status. An explicit application rejection still outranks an older
++batch failure. A retry that lands still has the first actual landing as its
++revision and retains the failed attempts in its evidence. For any two attempt
++histories, holding promotion history, current head and proposal status fixed
++must preserve the outcome, inclusion bit and selected revision. Only the
++explanation and evidence may change.
++
++For a promotion request, first obtain the ordinary promotion result, including
++the pre-existing response or error, and complete its state changes. Then append
++the captured observations in their own transaction before returning that
++same result. Write only to the new receipt relation. The scorer can read
++`aether_gate_results`, so adding discarded evaluations to that table could
++affect future choices. No receipt write should enter a promotion transaction,
++change status, influence the CAS, alter trust or backlog, run another gate,
++or feed future selection. A failed evidence transaction must log the failure
++and leave the promotion result unchanged. This design cannot recover old
++discarded evidence, guarantee persistence during a database outage or span
++a process crash between the decision and the separate commit.
++
++The full view exposes attempt metadata in `failed_attempts` and the unabridged
++results in `gate_results`. It also reconciles old head flags. A head in
++`heads` has `is_canonical` computed from the same repository ID and sequence
++pair as the revision's `is_current_head`. Preserve the original storage bit in
++`recorded_is_canonical`. Neither field changes the underlying row. This is the
++repository pair in the read transaction, without reconstructing a projected
++frontier view.
++
++Verify exact attempt membership, failure recognition, reason priority,
++inclusion and first-revision preservation, and head flag projection on the
++shared Rust implementation. Test the separate persistence and decision paths
++with real gate commands, retries, rejection, mixed outcomes, failed writes,
++restart and database reads. Keep the original negative proof controls.
++
++## Resolution of the two first readings
++
++Codex gives inclusion precedence. Google requires both inclusion and PROMOTED.
++For P containing p once and status PENDING the two answers disagree. A past
++promotion is direct positive evidence, so use Codex's precedence and retain the
++status for inspection. For two inclusions at sequences 3 and 9 with increasing
++timestamps, Codex chooses 9 and Google chooses 3. Use Google's first landing,
++which remains meaningful after a repeated inclusion. The ordinary promotion
++list is capped at 100 on both backends, so an ID by itself cannot guarantee
++access to older evidence. Use Google's separate evidence projection and
++status-aware explanations, with conservative fallbacks where a cause was
++never recorded.
++
++## Interface and reproduction
++
++From the repository root, against a running server, a script can request
++`cargo run --manifest-path aether-rs/Cargo.toml -p cli -- receipt --repo REPO_ID --proposal-id PROPOSAL_ID --json`.
++Add `--evidence` to include persisted records or omit `--json` for terminal text.
++The CLI accepts `AETHER_SERVER_URL` and sends `AETHER_API_TOKEN` when configured.
++The compact JSON uses fields `repo_id`, `proposal_id`, `proposal_status`,
++`made_it_in`, `outcome`, `incomplete_history`, `evidence_url` and one of the
++following objects.
++
++- A `revision` has `promotion_id`, `head_id`, `head_sequence` and `is_current_head`.
++- A `reason` has `code`, `summary` and, when available, `superseded_by`.
++
++`incomplete_history` flags at least one undecodable included or excluded list
++in the repository's promotion records. The answer then concerns valid lists
++only. A missing promotion record cannot establish a revision. The evidence
++route returns rows linked by valid membership or direct IDs.
++
++From the repository root with Verus and its matching toolchain installed, run
++
++```sh
++verus --no-cheating --compile --output-json --crate-type=lib --crate-name candidate --edition=2021 aether-rs/crates/services/src/receipt_verus.rs
++cargo test --manifest-path aether-rs/Cargo.toml --offline --locked --workspace
++cargo check --manifest-path aether-rs/Cargo.toml --offline --locked -p server --no-default-features --features db-postgres --tests
++```
++
++The standalone entry imports the same `receipt_core.rs` functions as the
++service. Verification covers exact byte comparison and list membership, the
++first witness in the supplied order, exclusion, gate attribution from decoded
++facts, failure detection, reason priority, the returned promotion reference,
++current-head equality and the outcome equivalences. The verifier also checks
++the loops for termination, indexing and arithmetic safety. It receives
++already-decoded input. SQL ordering, repository and snapshot scoping, event and
++conflict interpretation, UTF-8 conversion, JSON, HTTP, CLI and absence of
++database writes remain integration obligations. Reads scale with repository
++history because the current schema stores proposal lists as serialized text.
+diff --git a/aether-rs/Cargo.lock b/aether-rs/Cargo.lock
+index 9d5d34090d550d6710e1962f46dde7860d3b1206..c3fd67a4d2d68ddd3253b9c33a6b5a4c1a90cfef 100644
+--- a/aether-rs/Cargo.lock
++++ b/aether-rs/Cargo.lock
+@@ -2338,6 +2338,7 @@ dependencies = [
+  "sha2",
+  "sqlx",
+  "tokio",
++ "tower",
+  "tracing",
+  "tracing-subscriber",
+  "uuid",
+diff --git a/aether-rs/crates/cli/src/main.rs b/aether-rs/crates/cli/src/main.rs
+index d815635836ca05d9fbf0bfe5594cd2cf5a5ba0b5..18a75d16a7bc2bc4bb49b008b5be312a3ba6c690 100644
+--- a/aether-rs/crates/cli/src/main.rs
++++ b/aether-rs/crates/cli/src/main.rs
+@@ -74,6 +74,19 @@ enum Commands {
+         #[arg(short, long)]
+         proposal_id: String,
+     },
++    /// Get a short promotion receipt for a proposal (and optionally full evidence)
++    Receipt {
++        #[arg(short, long)]
++        repo: String,
++        #[arg(short, long)]
++        proposal_id: String,
++        /// Include full persisted promotion evidence
++        #[arg(long, default_value_t = false)]
++        evidence: bool,
++        /// Print raw JSON response
++        #[arg(long, default_value_t = false)]
++        json: bool,
++    },
+     /// Run continuous high-agent flow simulation + SLO checks
+     SwarmHarness {
+         #[arg(short, long, default_value = "10")]
+@@ -97,6 +110,88 @@ fn parse_affected_paths_from_diff(diff_content: &str) -> Vec<String> {
+     paths
+ }
+ 
++/// Construct the promotion receipt endpoint URL.
++fn build_receipt_url(base: &str, repo: &str, proposal: &str, full: bool) -> Result<reqwest::Url> {
++    let mut url = reqwest::Url::parse(base)?;
++    if [repo, proposal]
++        .iter()
++        .any(|id| matches!(*id, "" | "." | ".."))
++    {
++        anyhow::bail!("Expected a repository ID and a proposal ID");
++    }
++    if url.path() == "/" {
++        url.set_path("/v1");
++    }
++    url.set_query(None);
++    url.set_fragment(None);
++    url.path_segments_mut()
++        .map_err(|_| anyhow::anyhow!("Expected an HTTP server URL"))?
++        .pop_if_empty()
++        .extend(["repos", repo, "proposals", proposal, "receipt"]);
++    if full {
++        url.set_query(Some("include_evidence=true"));
++    }
++    Ok(url)
++}
++
++fn format_receipt_text(receipt: &serde_json::Value, full: bool) -> Result<String> {
++    let field = |key| {
++        receipt
++            .get(key)
++            .and_then(serde_json::Value::as_str)
++            .ok_or_else(|| anyhow::anyhow!("Missing receipt field {key}"))
++    };
++    let mut out = format!(
++        "{} · {} ({})\n",
++        field("proposal_id")?,
++        field("outcome")?,
++        field("proposal_status")?
++    );
++    match (
++        receipt["made_it_in"].as_bool(),
++        receipt.get("revision"),
++        receipt.get("reason"),
++    ) {
++        (Some(true), Some(revision), None) => {
++            let seq = revision["head_sequence"]
++                .as_i64()
++                .ok_or_else(|| anyhow::anyhow!("Missing sequence"))?;
++            let head = revision["head_id"]
++                .as_str()
++                .ok_or_else(|| anyhow::anyhow!("Missing head ID"))?;
++            let promotion = revision["promotion_id"]
++                .as_str()
++                .ok_or_else(|| anyhow::anyhow!("Missing promotion ID"))?;
++            out.push_str(&format!("Reached revision {seq} · {head} · {promotion}\n"));
++        }
++        (Some(false), None, Some(reason)) => {
++            out.push_str(
++                reason["summary"]
++                    .as_str()
++                    .ok_or_else(|| anyhow::anyhow!("Missing reason"))?,
++            );
++            out.push('\n');
++            if let Some(id) = reason["superseded_by"].as_str() {
++                out.push_str(&format!("Superseded by {id}\n"));
++            }
++        }
++        _ => anyhow::bail!("Inconsistent promotion receipt"),
++    }
++    if receipt["incomplete_history"] == true {
++        out.push_str("Some promotion lists could not be decoded.\n");
++    }
++    out.push_str(field("evidence_url")?);
++    out.push('\n');
++    if full {
++        let evidence = receipt
++            .get("evidence")
++            .ok_or_else(|| anyhow::anyhow!("Missing evidence"))?;
++        out.push_str(&serde_json::to_string_pretty(evidence)?);
++        out.push('\n');
++    }
++    Ok(out)
++}
++
+ #[tokio::main]
+ async fn main() -> Result<()> {
+     let cli = Cli::parse();
+@@ -204,6 +299,36 @@ async fn main() -> Result<()> {
+                 proposal_id, repo
+             );
+         }
++        Commands::Receipt {
++            repo,
++            proposal_id,
++            evidence,
++            json,
++        } => {
++            let url = build_receipt_url(&base_url, repo, proposal_id, *evidence)?;
++            let mut req = Client::builder()
++                .redirect(reqwest::redirect::Policy::none())
++                .build()?
++                .get(url);
++            if let Ok(token) = std::env::var("AETHER_API_TOKEN") {
++                let trimmed = token.trim();
++                if !trimmed.is_empty() {
++                    req = req.header("x-aether-token", trimmed);
++                }
++            }
++            let res = req.send().await?;
++            let status = res.status();
++            let body = res.text().await?;
++            if !status.is_success() {
++                anyhow::bail!("Receipt request failed ({}): {}", status, body);
++            }
++            let value: serde_json::Value = serde_json::from_str(&body)?;
++            if *json {
++                println!("{body}");
++            } else {
++                print!("{}", format_receipt_text(&value, *evidence)?);
++            }
++        }
+         Commands::SwarmHarness { agents } => {
+             println!("Starting Swarm Harness with {} concurrent agents", agents);
+             println!("(This will simulate massive parallel pushes to stress-test the CRDT engine)");
+@@ -212,3 +337,48 @@ async fn main() -> Result<()> {
+ 
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn receipt_url_escapes_ids_and_requests_evidence_explicitly() {
++        assert_eq!(
++            build_receipt_url("http://localhost:8100/v1/", "repo_1", "prop_1", false)
++                .unwrap()
++                .as_str(),
++            "http://localhost:8100/v1/repos/repo_1/proposals/prop_1/receipt"
++        );
++        assert_eq!(
++            build_receipt_url("http://localhost:8100", "repo?1", "p/#2", true).unwrap().as_str(),
++            "http://localhost:8100/v1/repos/repo%3F1/proposals/p%2F%232/receipt?include_evidence=true"
++        );
++        assert!(build_receipt_url("http://localhost:8100", "..", "p", true).is_err());
++    }
++
++    #[test]
++    fn receipt_text_reports_revision_or_reason_and_keeps_evidence_opt_in() {
++        let mut receipt = json!({
++            "proposal_id": "p",
++            "proposal_status": "PROMOTED",
++            "made_it_in": true,
++            "outcome": "promoted",
++            "revision": {"promotion_id":"m", "head_id":"h", "head_sequence":4},
++            "evidence_url": "/evidence",
++            "evidence": {"log": "long output"}
++        });
++        let rendered = format_receipt_text(&receipt, false).unwrap();
++        assert!(rendered.contains("Reached revision 4 · h · m"));
++        assert!(!rendered.contains("long output"));
++        receipt["proposal_status"] = json!("REJECTED");
++        receipt["made_it_in"] = json!(false);
++        receipt["outcome"] = json!("not_promoted");
++        receipt["reason"] = json!({"summary":"A gate failed."});
++        assert!(format_receipt_text(&receipt, true).is_err());
++        receipt.as_object_mut().unwrap().remove("revision");
++        let text = format_receipt_text(&receipt, true).unwrap();
++        assert!(text.contains("A gate failed."));
++        assert!(text.contains("long output"));
++    }
++}
+diff --git a/aether-rs/crates/models/src/lib.rs b/aether-rs/crates/models/src/lib.rs
+index 0b8f0b5a5abc53df85c3410f1ce0832686ed5d40..7d517b6557504cd39bbfa06250c6cebf7d9cdf12 100644
+--- a/aether-rs/crates/models/src/lib.rs
++++ b/aether-rs/crates/models/src/lib.rs
+@@ -1 +1,2 @@
+ pub mod entities;
++pub mod receipt;
+diff --git a/aether-rs/crates/models/src/receipt.rs b/aether-rs/crates/models/src/receipt.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d05fe8944c3d71c5813cf825c8c1fb8cae928340
+--- /dev/null
++++ b/aether-rs/crates/models/src/receipt.rs
+@@ -0,0 +1,118 @@
++use crate::entities::{
++    ConflictSet, GateResult, OperationGraphNode, Promotion, Proposal, ProposalStatus, Snapshot,
++};
++use chrono::{DateTime, Utc};
++use serde::{Deserialize, Serialize};
++use sqlx::FromRow;
++
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum ReceiptOutcome {
++    Promoted,
++    InProgress,
++    NotPromoted,
++}
++
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum ReceiptReasonCode {
++    AwaitingPromotion,
++    GateFailed,
++    ApplyFailed,
++    SupersededByConflict,
++    Superseded,
++    Quarantined,
++    Rejected,
++    ExcludedFromPromotion,
++    MissingPromotionRecord,
++}
++
++#[derive(Debug, Clone, Default, Serialize, Deserialize)]
++pub struct ReceiptQuery {
++    #[serde(default)]
++    pub include_evidence: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct ReachedRevision {
++    pub promotion_id: String,
++    pub head_id: String,
++    pub head_sequence: i64,
++    pub is_current_head: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct NonPromotionReason {
++    pub code: ReceiptReasonCode,
++    pub summary: String,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub superseded_by: Option<String>,
++}
++
++/// Raw metric event row for receipt evidence.
++///
++/// Uses `String` for `event_type` because existing server write paths persist
++/// uppercase strings such as `"STATUS_REJECTED"` / `"STATUS_SUPERSEDED"`, while
++/// `SystemMetricEventType` uses snake_case SQLx serialization.
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, FromRow)]
++pub struct ReceiptMetricEvent {
++    pub id: String,
++    pub repo_id: Option<String>,
++    pub proposal_id: Option<String>,
++    pub event_type: String,
++    pub event_reason: Option<String>,
++    pub path: Option<String>,
++    pub created_at: DateTime<Utc>,
++}
++
++/// Keep historical storage flags inspectable without using them as currentness.
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct ReceiptHead {
++    pub id: String,
++    pub repo_id: String,
++    pub sequence: i64,
++    pub snapshot_id: String,
++    pub promotion_id: Option<String>,
++    pub created_at: DateTime<Utc>,
++    pub is_canonical: bool,
++    pub recorded_is_canonical: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct FailedGateAttempt {
++    pub snapshot_id: String,
++    pub stage: String,
++    pub proposal_ids: Vec<String>,
++    pub gate_result_ids: Vec<String>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct PromotionReceiptEvidence {
++    pub proposal: Proposal,
++    pub related_promotions: Vec<Promotion>,
++    pub heads: Vec<ReceiptHead>,
++    pub snapshots: Vec<Snapshot>,
++    pub operation_nodes: Vec<OperationGraphNode>,
++    pub gate_results: Vec<GateResult>,
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub failed_attempts: Vec<FailedGateAttempt>,
++    pub metric_events: Vec<ReceiptMetricEvent>,
++    pub conflict_sets: Vec<ConflictSet>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct PromotionReceipt {
++    pub repo_id: String,
++    pub proposal_id: String,
++    pub proposal_status: ProposalStatus,
++    pub made_it_in: bool,
++    pub outcome: ReceiptOutcome,
++    pub incomplete_history: bool,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub revision: Option<ReachedRevision>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub reason: Option<NonPromotionReason>,
++    pub evidence_url: String,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub evidence: Option<PromotionReceiptEvidence>,
++}
+diff --git a/aether-rs/crates/server/Cargo.toml b/aether-rs/crates/server/Cargo.toml
+index 5576867c5dbba7193ce723d607bccd9d717ba81f..13cc119eb9e56d68c76e33303512acb976762323 100644
+--- a/aether-rs/crates/server/Cargo.toml
++++ b/aether-rs/crates/server/Cargo.toml
+@@ -28,4 +28,4 @@ once_cell = "1.18.0"
+ 
+ [dev-dependencies]
+ reqwest = { version = "0.13.3", features = ["json"] }
+-
++tower = { version = "0.5", features = ["util"] }
+diff --git a/aether-rs/crates/server/migrations/20261226000000_receipt_gate_attempts.sql b/aether-rs/crates/server/migrations/20261226000000_receipt_gate_attempts.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..53a7c10fe319576e434173c83f50331fa46e75f1
+--- /dev/null
++++ b/aether-rs/crates/server/migrations/20261226000000_receipt_gate_attempts.sql
+@@ -0,0 +1,13 @@
++-- Receipt-only observations are deliberately outside the canonical snapshot,
++-- promotion and scoring tables. The ID is the temporary gate workspace ID.
++CREATE TABLE aether_receipt_gate_attempts (
++    repo_id TEXT NOT NULL,
++    id TEXT NOT NULL,
++    stage TEXT NOT NULL,
++    proposal_ids TEXT NOT NULL,
++    proposal_id TEXT,
++    statuses TEXT NOT NULL,
++    gate_results TEXT NOT NULL,
++    PRIMARY KEY (repo_id, id)
++);
++CREATE INDEX ix_receipt_attempts_direct ON aether_receipt_gate_attempts (repo_id, proposal_id);
+diff --git a/aether-rs/crates/server/migrations_pg/20261226000000_receipt_gate_attempts.sql b/aether-rs/crates/server/migrations_pg/20261226000000_receipt_gate_attempts.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..53a7c10fe319576e434173c83f50331fa46e75f1
+--- /dev/null
++++ b/aether-rs/crates/server/migrations_pg/20261226000000_receipt_gate_attempts.sql
+@@ -0,0 +1,13 @@
++-- Receipt-only observations are deliberately outside the canonical snapshot,
++-- promotion and scoring tables. The ID is the temporary gate workspace ID.
++CREATE TABLE aether_receipt_gate_attempts (
++    repo_id TEXT NOT NULL,
++    id TEXT NOT NULL,
++    stage TEXT NOT NULL,
++    proposal_ids TEXT NOT NULL,
++    proposal_id TEXT,
++    statuses TEXT NOT NULL,
++    gate_results TEXT NOT NULL,
++    PRIMARY KEY (repo_id, id)
++);
++CREATE INDEX ix_receipt_attempts_direct ON aether_receipt_gate_attempts (repo_id, proposal_id);
+diff --git a/aether-rs/crates/server/src/crdt_promotion.rs b/aether-rs/crates/server/src/crdt_promotion.rs
+index f4f0d5302921cbb3ec6828bd5382b05e3788deb8..e8ff5420f25f301c803c5f56c5e54c9214142776 100644
+--- a/aether-rs/crates/server/src/crdt_promotion.rs
++++ b/aether-rs/crates/server/src/crdt_promotion.rs
+@@ -104,16 +104,20 @@ pub async fn request_promotion_crdt_inner(
+     state: State<Arc<PgAppState>>,
+     json: Json<PromotionRequest>,
+ ) -> Result<Json<PromotionResponse>, (axum::http::StatusCode, Json<PromotionResponse>)> {
+-    crdt::rga::RGA_ALIGNMENT_TIME_NS.scope(
++    let pool = state.0.pool.clone();
++    let mut attempts = services::receipt_attempts::FailedAttempts::default();
++    let result = crdt::rga::RGA_ALIGNMENT_TIME_NS.scope(
+         std::sync::atomic::AtomicU64::new(0),
+-        request_promotion_crdt_inner_scoped(path, state, json)
+-    ).await
++        request_promotion_crdt_inner_scoped(path, state, json, &mut attempts)
++    ).await;
++    attempts.finish(&pool, result).await
+ }
+ 
+ async fn request_promotion_crdt_inner_scoped(
+     Path(id): Path<String>,
+     State(state): State<Arc<PgAppState>>,
+     Json(payload): Json<PromotionRequest>,
++    attempts: &mut services::receipt_attempts::FailedAttempts,
+ ) -> Result<Json<PromotionResponse>, (axum::http::StatusCode, Json<PromotionResponse>)> {
+     use std::sync::atomic::Ordering;
+     PROMO_METRICS.count.fetch_add(1, Ordering::Relaxed);
+@@ -316,7 +320,7 @@ async fn request_promotion_crdt_inner_scoped(
+     let storage_base = std::path::PathBuf::from(format!("{}/.aether/aether_storage", home));
+     let orchestrator = services::promotion_orchestrator::PromotionOrchestrator::new(storage_base.clone());
+ 
+-    let orch_res = match orchestrator.orchestrate_promotion_bounded(
++    let orch_res = match orchestrator.orchestrate_promotion_recording(
+         &repo_check,
+         &initial_proposals,
+         &base_snapshot_ids,
+@@ -324,6 +328,7 @@ async fn request_promotion_crdt_inner_scoped(
+         trust_timings,
+         new_dot_early.as_ref(),
+         meet_frontier_clock.as_ref(),
++        attempts,
+     ).await {
+         Ok(res) => res,
+         Err(services::promotion_orchestrator::OrchestrationError::BadRequest(msg)) => {
+diff --git a/aether-rs/crates/server/src/db_postgres.rs b/aether-rs/crates/server/src/db_postgres.rs
+index a50273580834b02485eaadf6fd06144c0d412170..d84ab792c6d0505c5e0a04d549bee4c9132dcfce 100644
+--- a/aether-rs/crates/server/src/db_postgres.rs
++++ b/aether-rs/crates/server/src/db_postgres.rs
+@@ -270,6 +270,7 @@ pub fn create_app(state: Arc<PgAppState>) -> Router {
+         )
+         .route("/v1/repos/:id/commit_promotion", post(commit_promotion))
+         .route("/v1/system/physics", get(system_physics))
++        .merge(super::receipts::routes(state.pool.clone()))
+         .layer(axum::middleware::from_fn(super::api_token_auth_middleware))
+         .with_state(state)
+ }
+@@ -1391,6 +1392,19 @@ pub async fn request_promotion_inner_scalar(
+     Path(id): Path<String>,
+     State(state): State<Arc<PgAppState>>,
+     Json(payload): Json<PromotionRequest>,
++) -> Result<Json<PromotionResponse>, axum::http::StatusCode> {
++    let mut attempts = services::receipt_attempts::FailedAttempts::default();
++    let result = request_promotion_inner_scalar_recording(
++        Path(id), State(state.clone()), Json(payload), &mut attempts,
++    ).await;
++    attempts.finish(&state.pool, result).await
++}
++
++async fn request_promotion_inner_scalar_recording(
++    Path(id): Path<String>,
++    State(state): State<Arc<PgAppState>>,
++    Json(payload): Json<PromotionRequest>,
++    attempts: &mut services::receipt_attempts::FailedAttempts,
+ ) -> Result<Json<PromotionResponse>, axum::http::StatusCode> {
+     let t_total_start = std::time::Instant::now();
+     let t_db_read_pre_orch_start = std::time::Instant::now();
+@@ -1540,7 +1554,10 @@ pub async fn request_promotion_inner_scalar(
+     let (trust_score, trust_timings) = combined_trust;
+ 
+     let orch_res = match orchestrator
+-        .orchestrate_promotion(&repo, &proposals, &base_snapshot_id, trust_score, trust_timings)
++        .orchestrate_promotion_recording(
++            &repo, &proposals, std::slice::from_ref(&base_snapshot_id), trust_score,
++            trust_timings, None, None, attempts,
++        )
+         .await
+     {
+         Ok(res) => res,
+diff --git a/aether-rs/crates/server/src/main.rs b/aether-rs/crates/server/src/main.rs
+index 169f7ff9b424784313dab6034810497fa5fa8e83..877715d0d2826ff552320de1460180a53fcca289 100644
+--- a/aether-rs/crates/server/src/main.rs
++++ b/aether-rs/crates/server/src/main.rs
+@@ -1,3 +1,5 @@
++mod receipts;
++
+ // PostgreSQL backend module (compiled only with --features db-postgres)
+ #[cfg(feature = "db-postgres")]
+ mod db_postgres;
+@@ -103,7 +105,23 @@ async fn main() -> anyhow::Result<()> {
+     });
+ 
+     // 4. Register strictly-typed Axum routes
+-    let app = Router::new()
++    let app = create_sqlite_app(state);
++
++    let host = resolve_server_host_from_env()?;
++    let port: u16 = std::env::var("PORT")
++        .ok()
++        .and_then(|v| v.parse().ok())
++        .unwrap_or(8100);
++    let listener = tokio::net::TcpListener::bind(format!("{}:{}", host, port)).await?;
++    tracing::info!("Aether-RS Server listening on {}", listener.local_addr()?);
++    axum::serve(listener, app).await?;
++
++    Ok(())
++}
++
++#[cfg(feature = "db-sqlite")]
++fn create_sqlite_app(state: Arc<AppState>) -> Router {
++    Router::new()
+         // Step 1: Health & root API parity
+         .route("/", get(root_handler))
+         .route("/v1/health", get(health_check))
+@@ -119,19 +137,9 @@ async fn main() -> anyhow::Result<()> {
+             get(list_promotions).post(request_promotion),
+         )
+         .route("/v1/repos/:id/commit_promotion", post(commit_promotion))
++        .merge(receipts::routes(state.pool.clone()))
+         .layer(axum::middleware::from_fn(api_token_auth_middleware))
+-        .with_state(state);
+-
+-    let host = resolve_server_host_from_env()?;
+-    let port: u16 = std::env::var("PORT")
+-        .ok()
+-        .and_then(|v| v.parse().ok())
+-        .unwrap_or(8100);
+-    let listener = tokio::net::TcpListener::bind(format!("{}:{}", host, port)).await?;
+-    tracing::info!("Aether-RS Server listening on {}", listener.local_addr()?);
+-    axum::serve(listener, app).await?;
+-
+-    Ok(())
++        .with_state(state)
+ }
+ 
+ // ----------------------------------------------------------------------------
+@@ -625,6 +633,33 @@ async fn request_promotion(
+     Path(id): Path<String>,
+     State(state): State<Arc<AppState>>,
+     Json(payload): Json<PromotionRequest>,
++) -> Result<Json<PromotionResponse>, axum::http::StatusCode> {
++    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
++    let storage_base = std::path::PathBuf::from(format!("{}/.aether/aether_storage", home));
++    promote_in(id, state, payload, storage_base).await
++}
++
++#[cfg(feature = "db-sqlite")]
++async fn promote_in(
++    id: String,
++    state: Arc<AppState>,
++    payload: PromotionRequest,
++    storage_base: std::path::PathBuf,
++) -> Result<Json<PromotionResponse>, axum::http::StatusCode> {
++    let mut attempts = services::receipt_attempts::FailedAttempts::default();
++    let result = request_promotion_recording(
++        id, &state, payload, storage_base, &mut attempts,
++    ).await;
++    attempts.finish(&state.pool, result).await
++}
++
++#[cfg(feature = "db-sqlite")]
++async fn request_promotion_recording(
++    id: String,
++    state: &AppState,
++    payload: PromotionRequest,
++    storage_base: std::path::PathBuf,
++    attempts: &mut services::receipt_attempts::FailedAttempts,
+ ) -> Result<Json<PromotionResponse>, axum::http::StatusCode> {
+     let prom_id = format!(
+         "prom_{}",
+@@ -680,8 +715,6 @@ async fn request_promotion(
+     }
+ 
+     // 3. Orchestrate
+-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+-    let storage_base = std::path::PathBuf::from(format!("{}/.aether/aether_storage", home));
+     let orchestrator =
+         services::promotion_orchestrator::PromotionOrchestrator::new(storage_base.clone());
+ 
+@@ -718,7 +751,10 @@ async fn request_promotion(
+             .unwrap_or((lead_proposal.confidence_score, std::collections::HashMap::new()))
+     };
+     let orch_res = match orchestrator
+-        .orchestrate_promotion(&repo, &proposals, &base_snapshot_id, trust_score, trust_timings)
++        .orchestrate_promotion_recording(
++            &repo, &proposals, std::slice::from_ref(&base_snapshot_id), trust_score,
++            trust_timings, None, None, attempts,
++        )
+         .await
+     {
+         Ok(res) => res,
+@@ -1482,3 +1518,5 @@ mod security_tests {
+     }
+ }
+ 
++#[cfg(all(test, feature = "db-sqlite"))]
++mod receipt_http_tests;
+diff --git a/aether-rs/crates/server/src/receipt_http_tests.rs b/aether-rs/crates/server/src/receipt_http_tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f6e46899376e3698652c3620d44f458fa971850
+--- /dev/null
++++ b/aether-rs/crates/server/src/receipt_http_tests.rs
+@@ -0,0 +1,536 @@
++use super::*;
++use models::receipt::{
++    PromotionReceipt, PromotionReceiptEvidence, ReceiptOutcome, ReceiptReasonCode,
++};
++
++use axum::{
++    body::{to_bytes, Body},
++    http::{Request, StatusCode},
++};
++use serde_json::{json, Value};
++use tower::ServiceExt;
++
++async fn request(app: &Router, path: &str, body: Option<Value>, expected: StatusCode) -> Value {
++    let mut req = Request::builder().uri(path);
++    if let Ok(token) = std::env::var("AETHER_API_TOKEN") {
++        if !token.trim().is_empty() {
++            req = req.header("x-aether-token", token.trim());
++        }
++    }
++    let req = match body {
++        Some(json) => req
++            .method("POST")
++            .header("content-type", "application/json")
++            .body(Body::from(json.to_string())),
++        None => req.method("GET").body(Body::empty()),
++    }
++    .unwrap();
++    let res = app.clone().oneshot(req).await.unwrap();
++    let status = res.status();
++    let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
++    assert_eq!(
++        status,
++        expected,
++        "{}: {}",
++        path,
++        String::from_utf8_lossy(&bytes)
++    );
++    if expected.is_success() {
++        serde_json::from_slice(&bytes).unwrap()
++    } else {
++        Value::Null
++    }
++}
++
++#[tokio::test]
++async fn promotion_conflict_and_receipt_round_trip() {
++    let pool = sqlx::sqlite::SqlitePoolOptions::new()
++        .max_connections(1)
++        .connect("sqlite::memory:")
++        .await
++        .unwrap();
++    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
++
++    let trust_service = Arc::new(services::trust_service::TrustService::new(pool.clone()));
++    let state = Arc::new(AppState {
++        pool: pool.clone(),
++        trust_service,
++    });
++    let app = create_sqlite_app(state);
++
++    let repo: Repository = serde_json::from_value(
++        request(
++            &app,
++            "/v1/repos",
++            Some(json!({"name": "receipt_http_repo"})),
++            StatusCode::OK,
++        )
++        .await,
++    )
++    .unwrap();
++    let base = format!("/v1/repos/{}", repo.id);
++    let mut proposals = Vec::new();
++    for agent in ["agent_a", "agent_b"] {
++        let response = request(
++            &app,
++            &format!("{base}/proposals"),
++            Some(json!({
++                "agent_id": agent,
++                "confidence_score": 0.9,
++                "change_type": "full_file",
++                "change_content": format!("x = '{agent}'"),
++                "affected_paths": ["src/app.py"]
++            })),
++            StatusCode::OK,
++        )
++        .await;
++        proposals.push(serde_json::from_value::<ProposalResponse>(response).unwrap());
++    }
++    let prop_a = &proposals[0];
++    let prop_b = &proposals[1];
++    let win_url = format!("{base}/proposals/{}/receipt", prop_a.proposal_id);
++    let lose_url = format!("{base}/proposals/{}/receipt", prop_b.proposal_id);
++    let pre_receipt: PromotionReceipt =
++        serde_json::from_value(request(&app, &win_url, None, StatusCode::OK).await).unwrap();
++    assert!(!pre_receipt.made_it_in);
++    assert_eq!(pre_receipt.outcome, ReceiptOutcome::InProgress);
++    assert!(pre_receipt.revision.is_none());
++    assert_eq!(
++        pre_receipt.reason.as_ref().unwrap().code,
++        ReceiptReasonCode::AwaitingPromotion
++    );
++    assert!(pre_receipt.evidence.is_none());
++
++    // The existing commit handler must promote A and supersede B through conflict resolution.
++    let now = chrono::Utc::now();
++    let snap_id = "snap_http_1";
++    let cs_id = "cs_http_1";
++    let cs_prop_ids =
++        serde_json::to_string(&vec![&prop_a.proposal_id, &prop_b.proposal_id]).unwrap();
++    sqlx::query(
++        "INSERT INTO aether_snapshots (id, repo_id, head_sequence, included_proposals, content_hash, created_at, file_count, total_bytes) \
++         VALUES (?, ?, 1, ?, 'hash_http_1', ?, 1, 6)",
++    )
++    .bind(snap_id)
++    .bind(&repo.id)
++    .bind(serde_json::to_string(&vec![&prop_a.proposal_id]).unwrap())
++    .bind(now)
++    .execute(&pool)
++    .await
++    .unwrap();
++
++    sqlx::query(
++        "INSERT INTO aether_conflict_sets (id, repo_id, path, region_type, proposal_ids, resolved, created_at) \
++         VALUES (?, ?, 'src/app.py', 'text_range', ?, 0, ?)",
++    )
++    .bind(cs_id)
++    .bind(&repo.id)
++    .bind(&cs_prop_ids)
++    .bind(now)
++    .execute(&pool)
++    .await
++    .unwrap();
++
++    let commit_res = request(
++        &app,
++        &format!("{base}/commit_promotion"),
++        Some(json!({
++            "promotion_id": "prom_http_1",
++            "snapshot_id": snap_id,
++            "included_proposals": [prop_a.proposal_id],
++            "excluded_proposals": [prop_b.proposal_id],
++            "evidence": { "unit_tests": "PASS" },
++            "policy_score": 1.0,
++            "final_score": 0.92,
++            "confidence_score": 0.9,
++            "triggered_by": "test_runner",
++            "operation_node": {
++                "id": "op_http_1",
++                "parent_node_id": null,
++                "operation_type": "promotion",
++                "node_hash": "nh_1",
++                "payload_sha256": "ps_1",
++                "parent_ref": "root",
++                "replay_from_hash": "h0",
++                "replay_to_hash": "hash_http_1",
++                "replay_gate_vector": "PASS"
++            },
++            "conflict_resolutions": [{
++                "conflict_set_id": cs_id,
++                "active_choice_id": prop_a.proposal_id,
++                "losing_proposal_ids": [prop_b.proposal_id]
++            }]
++        })),
++        StatusCode::OK,
++    )
++    .await;
++    let commit_body: PromotionResponse = serde_json::from_value(commit_res).unwrap();
++    assert!(commit_body.success);
++
++    // Refuse writes even if a future receipt implementation tries to issue one.
++    sqlx::query("PRAGMA query_only = ON")
++        .execute(&pool)
++        .await
++        .unwrap();
++    let head_path = format!("{base}/head");
++    let head_before = request(&app, &head_path, None, StatusCode::OK).await;
++    let short = request(&app, &win_url, None, StatusCode::OK).await;
++    let win_short: PromotionReceipt = serde_json::from_value(short.clone()).unwrap();
++    assert!(win_short.made_it_in);
++    assert_eq!(win_short.outcome, ReceiptOutcome::Promoted);
++    assert!(win_short.reason.is_none());
++    assert!(win_short.evidence.is_none());
++    let rev = win_short.revision.as_ref().unwrap();
++    assert_eq!(rev.promotion_id, "prom_http_1");
++    assert_eq!(rev.head_id, commit_body.new_head_id);
++    assert_eq!(rev.head_sequence, 1);
++    assert!(rev.is_current_head);
++
++    let mut full = request(
++        &app,
++        &format!("{win_url}?include_evidence=true"),
++        None,
++        StatusCode::OK,
++    )
++    .await;
++    let evidence = full.as_object_mut().unwrap().remove("evidence").unwrap();
++    assert_eq!(short, full);
++    let direct = request(&app, &win_short.evidence_url, None, StatusCode::OK).await;
++    assert_eq!(direct, evidence);
++    let full_ev: PromotionReceiptEvidence = serde_json::from_value(evidence).unwrap();
++    assert_eq!(full_ev.related_promotions[0].id, "prom_http_1");
++    assert_eq!(full_ev.operation_nodes.len(), 1);
++    assert_eq!(full_ev.snapshots[0].id, snap_id);
++    assert_eq!(full_ev.snapshots[0].content_hash, "hash_http_1");
++    assert_eq!(full_ev.heads[0].id, commit_body.new_head_id);
++
++    let lose_short: PromotionReceipt =
++        serde_json::from_value(request(&app, &lose_url, None, StatusCode::OK).await).unwrap();
++    assert!(!lose_short.made_it_in);
++    assert_eq!(lose_short.outcome, ReceiptOutcome::NotPromoted);
++    assert!(lose_short.revision.is_none());
++    assert!(lose_short.evidence.is_none());
++    let lose_reason = lose_short.reason.as_ref().unwrap();
++    assert_eq!(lose_reason.code, ReceiptReasonCode::SupersededByConflict);
++    assert_eq!(
++        lose_reason.superseded_by.as_deref(),
++        Some(prop_a.proposal_id.as_str())
++    );
++
++    let lose_ev: PromotionReceiptEvidence =
++        serde_json::from_value(request(&app, &lose_short.evidence_url, None, StatusCode::OK).await)
++            .unwrap();
++    assert_eq!(lose_ev.conflict_sets.len(), 1);
++    assert_eq!(lose_ev.metric_events.len(), 1);
++    assert_eq!(lose_ev.metric_events[0].event_type, "STATUS_SUPERSEDED");
++
++    assert_eq!(lose_ev.related_promotions[0].id, "prom_http_1");
++    for suffix in ["", "/evidence"] {
++        request(
++            &app,
++            &format!("{base}/proposals/missing/receipt{suffix}"),
++            None,
++            StatusCode::NOT_FOUND,
++        )
++        .await;
++        request(
++            &app,
++            &format!(
++                "/v1/repos/missing/proposals/{}/receipt{suffix}",
++                prop_a.proposal_id
++            ),
++            None,
++            StatusCode::NOT_FOUND,
++        )
++        .await;
++        request(
++            &app,
++            &format!("{win_url}{suffix}"),
++            Some(json!({})),
++            StatusCode::METHOD_NOT_ALLOWED,
++        )
++        .await;
++    }
++    request(
++        &app,
++        &format!("{win_url}?include_evidence=maybe"),
++        None,
++        StatusCode::BAD_REQUEST,
++    )
++    .await;
++    let head_after = request(&app, &head_path, None, StatusCode::OK).await;
++    assert_eq!(head_before, head_after);
++}
++
++/// Exercise the production promotion body without using the user's storage.
++mod failed_attempts {
++    use super::*;
++    use models::entities::GateStatus;
++    use std::path::PathBuf;
++
++    struct Fixture {
++        root: PathBuf,
++        state: Arc<AppState>,
++    }
++
++    impl Fixture {
++        async fn new(gates: Value) -> Self {
++            let root = std::env::temp_dir().join(format!("receipt_{}", uuid::Uuid::new_v4()));
++            std::fs::create_dir(&root).unwrap();
++            let state = Self::open(&root).await;
++            sqlx::query(
++                "INSERT INTO aether_repositories (id,name,gate_config) VALUES ('r','repo',?)",
++            )
++            .bind(gates.to_string())
++            .execute(&state.pool)
++            .await
++            .unwrap();
++            Self { root, state }
++        }
++
++        async fn open(root: &std::path::Path) -> Arc<AppState> {
++            let options = SqliteConnectOptions::new()
++                .filename(root.join("test.db"))
++                .create_if_missing(true);
++            let pool = sqlx::sqlite::SqlitePoolOptions::new()
++                .max_connections(1)
++                .connect_with(options)
++                .await
++                .unwrap();
++            sqlx::migrate!("./migrations").run(&pool).await.unwrap();
++            let trust_service = Arc::new(services::trust_service::TrustService::new(pool.clone()));
++            Arc::new(AppState {
++                pool,
++                trust_service,
++            })
++        }
++
++        async fn propose(&self, id: &str, path: &str, confidence: f64) {
++            sqlx::query(
++                "INSERT INTO aether_proposals
++                (id,repo_id,agent_id,source,change_type,change_content,affected_paths,confidence_score)
++                VALUES (?,'r',?,'manual','full_file',?,?,?)"
++            ).bind(id).bind(id).bind(format!("contents of {id}")).bind(json!([path]).to_string())
++                .bind(confidence).execute(&self.state.pool).await.unwrap();
++        }
++
++        async fn promote(&self, ids: &[&str]) -> Result<PromotionResponse, StatusCode> {
++            let payload = PromotionRequest {
++                proposal_ids: ids.iter().map(|id| id.to_string()).collect(),
++                skip_gates: vec![],
++                force: false,
++            };
++            promote_in(
++                "r".into(),
++                self.state.clone(),
++                payload,
++                self.root.join("storage"),
++            )
++            .await
++            .map(|Json(r)| r)
++        }
++
++        async fn receipt(&self, id: &str) -> PromotionReceipt {
++            let app = create_sqlite_app(self.state.clone());
++            let url = format!("/v1/repos/r/proposals/{id}/receipt");
++            let short = request(&app, &url, None, StatusCode::OK).await;
++            assert!(short.get("evidence").is_none());
++            assert!(!short.to_string().contains("private diagnostic"));
++            let full = request(
++                &app,
++                &format!("{url}?include_evidence=true"),
++                None,
++                StatusCode::OK,
++            )
++            .await;
++            let evidence = request(
++                &app,
++                short["evidence_url"].as_str().unwrap(),
++                None,
++                StatusCode::OK,
++            )
++            .await;
++            let mut projected = full.clone();
++            assert_eq!(
++                projected.as_object_mut().unwrap().remove("evidence"),
++                Some(evidence)
++            );
++            assert_eq!(projected, short);
++            serde_json::from_value(full).unwrap()
++        }
++
++        async fn close(self) {
++            self.state.pool.close().await;
++            std::fs::remove_dir_all(self.root).unwrap();
++        }
++    }
++
++    #[tokio::test]
++    async fn pending_failure_survives_reopen_and_successful_retry() {
++        let mut f = Fixture::new(json!([
++            {"name":"setup","command":"printf ready","required":true,"order":0},
++            {"name":"required","command":"printf 'private diagnostic'; printf 'details' >&2; exit 23","required":true,"order":1},
++            {"name":"unreached","command":"exit 0","required":true,"order":2}
++        ])).await;
++        f.propose("p", "change.txt", 0.9).await;
++        assert_eq!(
++            f.promote(&["p"]).await.unwrap_err(),
++            StatusCode::BAD_REQUEST
++        );
++        let counts: (i64,i64,i64,i64,i64,i64) = sqlx::query_as(
++            "SELECT (SELECT count(*) FROM aether_promotions), (SELECT count(*) FROM aether_heads),
++            (SELECT count(*) FROM aether_snapshots), (SELECT count(*) FROM aether_gate_results),
++            (SELECT count(*) FROM aether_receipt_gate_attempts), (SELECT head_sequence FROM aether_repositories WHERE id='r')"
++        ).fetch_one(&f.state.pool).await.unwrap();
++        assert_eq!(counts, (0, 0, 0, 0, 2, 0));
++        f.state.pool.close().await;
++        f.state = Fixture::open(&f.root).await;
++        sqlx::query("PRAGMA query_only = ON")
++            .execute(&f.state.pool)
++            .await
++            .unwrap();
++        let pending = f.receipt("p").await;
++        sqlx::query("PRAGMA query_only = OFF")
++            .execute(&f.state.pool)
++            .await
++            .unwrap();
++        assert_eq!(pending.proposal_status, ProposalStatus::Pending);
++        assert_eq!(pending.outcome, ReceiptOutcome::InProgress);
++        assert_eq!(pending.reason.unwrap().code, ReceiptReasonCode::GateFailed);
++        assert!(!pending.made_it_in && pending.revision.is_none());
++        let evidence = pending.evidence.unwrap();
++        assert!(evidence.snapshots.is_empty() && evidence.related_promotions.is_empty());
++        assert_eq!(evidence.failed_attempts.len(), 2);
++        assert_eq!(evidence.gate_results.len(), 4);
++        for stage in ["initial", "fallback"] {
++            let attempt = evidence
++                .failed_attempts
++                .iter()
++                .find(|a| a.stage == stage)
++                .unwrap();
++            assert_eq!(attempt.proposal_ids, ["p"]);
++            let results: Vec<_> = evidence
++                .gate_results
++                .iter()
++                .filter(|g| g.snapshot_id == attempt.snapshot_id)
++                .collect();
++            assert_eq!(results.len(), 2);
++            assert_eq!(results[0].status, GateStatus::Pass);
++            assert_eq!(results[0].stdout.as_deref(), Some("ready"));
++            assert_eq!(results[1].proposal_id.as_deref(), Some("p"));
++            assert_eq!(results[1].status, GateStatus::Fail);
++            assert_eq!(results[1].exit_code, Some(23));
++            assert_eq!(results[1].stdout.as_deref(), Some("private diagnostic"));
++            assert_eq!(results[1].stderr.as_deref(), Some("details"));
++            assert_eq!(
++                attempt.gate_result_ids,
++                [results[0].id.clone(), results[1].id.clone()]
++            );
++        }
++
++        sqlx::query("UPDATE aether_repositories SET gate_config='[]' WHERE id='r'")
++            .execute(&f.state.pool)
++            .await
++            .unwrap();
++        let success = f.promote(&["p"]).await.unwrap();
++        assert!(success.success);
++        assert_eq!(success.included_proposals, ["p"]);
++        let receipt = f.receipt("p").await;
++        assert!(receipt.made_it_in && receipt.reason.is_none());
++        assert_eq!(receipt.revision.unwrap().head_id, success.new_head_id);
++        assert_eq!(receipt.evidence.unwrap().failed_attempts.len(), 2);
++        f.propose("next", "other.txt", 0.9).await;
++        assert!(f.promote(&["next"]).await.unwrap().success);
++        let historical = f.receipt("p").await;
++        assert!(!historical.revision.unwrap().is_current_head);
++        let heads = historical.evidence.unwrap().heads;
++        assert!(!heads[0].is_canonical);
++        assert!(heads[0].recorded_is_canonical);
++        let stored: bool = sqlx::query_scalar("SELECT is_canonical FROM aether_heads WHERE id=?")
++            .bind(&success.new_head_id)
++            .fetch_one(&f.state.pool)
++            .await
++            .unwrap();
++        assert!(stored);
++        f.close().await;
++    }
++
++    #[tokio::test]
++    async fn mixed_fallback_preserves_winner_even_if_archive_rolls_back() {
++        for abort in [false, true] {
++            let f = Fixture::new(json!([
++                {"name":"reject_bad","command":"test ! -f bad.txt","required":true}
++            ]))
++            .await;
++            f.propose("good", "ok.txt", 0.95).await;
++            f.propose("bad", "bad.txt", 0.8).await;
++            f.propose("overlap", "bad.txt", 0.3).await;
++            if abort {
++                sqlx::query(
++                    "CREATE TRIGGER reject_archive BEFORE INSERT ON aether_receipt_gate_attempts
++                    WHEN NEW.stage='fallback' BEGIN SELECT RAISE(ABORT,'storage outage'); END",
++                )
++                .execute(&f.state.pool)
++                .await
++                .unwrap();
++            }
++            let promotion = f.promote(&["overlap", "bad", "good"]).await.unwrap();
++            assert!(promotion.success);
++            assert_eq!(promotion.included_proposals, ["good"]);
++            assert_eq!(promotion.excluded_proposals, ["overlap", "bad"]);
++            assert_eq!(promotion.new_head_sequence, 1);
++            let good = f.receipt("good").await;
++            assert_eq!(good.proposal_status, ProposalStatus::Promoted);
++            assert_eq!(good.revision.unwrap().head_id, promotion.new_head_id);
++            let bad = f.receipt("bad").await;
++            assert_eq!(bad.proposal_status, ProposalStatus::Rejected);
++            assert_eq!(bad.reason.unwrap().code, ReceiptReasonCode::GateFailed);
++            let overlap = f.receipt("overlap").await;
++            assert_eq!(overlap.proposal_status, ProposalStatus::Superseded);
++            assert!(overlap.evidence.unwrap().failed_attempts.is_empty());
++            let good_ev = good.evidence.unwrap();
++            let bad_ev = bad.evidence.unwrap();
++            if abort {
++                assert!(good_ev.failed_attempts.is_empty());
++                assert!(bad_ev.failed_attempts.is_empty());
++            } else {
++                assert_eq!(good_ev.failed_attempts.len(), 1);
++                assert_eq!(good_ev.failed_attempts[0].proposal_ids, ["good", "bad"]);
++                assert_eq!(bad_ev.failed_attempts.len(), 2);
++                assert_eq!(bad_ev.gate_results.len(), 2);
++                assert!(bad_ev
++                    .gate_results
++                    .iter()
++                    .all(|g| g.status == GateStatus::Fail));
++                assert!(bad_ev.gate_results.iter().any(|g| g.proposal_id.is_none()));
++                assert!(bad_ev
++                    .gate_results
++                    .iter()
++                    .any(|g| g.proposal_id.as_deref() == Some("bad")));
++            }
++            let scored: i64 = sqlx::query_scalar("SELECT count(*) FROM aether_gate_results")
++                .fetch_one(&f.state.pool)
++                .await
++                .unwrap();
++            assert_eq!(scored, 1);
++            f.close().await;
++        }
++    }
++
++    #[tokio::test]
++    async fn optional_failure_does_not_create_a_rejected_attempt() {
++        let f = Fixture::new(json!([
++            {"name":"optional","command":"exit 17","required":false}
++        ]))
++        .await;
++        f.propose("p", "ok.txt", 0.9).await;
++        assert!(f.promote(&["p"]).await.unwrap().success);
++        let receipt = f.receipt("p").await;
++        assert!(receipt.made_it_in);
++        let ev = receipt.evidence.unwrap();
++        assert!(ev.failed_attempts.is_empty());
++        assert_eq!(ev.gate_results.len(), 1);
++        assert_eq!(ev.gate_results[0].status, GateStatus::Fail);
++        f.close().await;
++    }
++}
+diff --git a/aether-rs/crates/server/src/receipts.rs b/aether-rs/crates/server/src/receipts.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a16e9bfcafa212bbefb687ae0779734843dcc768
+--- /dev/null
++++ b/aether-rs/crates/server/src/receipts.rs
+@@ -0,0 +1,55 @@
++use axum::{
++    extract::{Path, Query, State},
++    http::StatusCode,
++    routing::get,
++    Json, Router,
++};
++use models::receipt::{PromotionReceipt, PromotionReceiptEvidence, ReceiptQuery};
++use services::{db, receipt_service::ReceiptService};
++
++/// Merge before the existing authentication layer on both backends.
++pub fn routes<S: Clone + Send + Sync + 'static>(pool: db::Pool) -> Router<S> {
++    Router::new()
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt",
++            get(get_proposal_receipt),
++        )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt/evidence",
++            get(get_proposal_receipt_evidence),
++        )
++        .with_state(ReceiptService::new(pool))
++}
++
++async fn get_proposal_receipt(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    Query(query): Query<ReceiptQuery>,
++    State(service): State<ReceiptService>,
++) -> Result<Json<PromotionReceipt>, StatusCode> {
++    let receipt = service
++        .get_receipt(&repo_id, &proposal_id, query.include_evidence)
++        .await
++        .map_err(|error| {
++            tracing::error!(%error, "Could not read promotion receipt");
++            StatusCode::INTERNAL_SERVER_ERROR
++        })?;
++    receipt.map(Json).ok_or(StatusCode::NOT_FOUND)
++}
++
++async fn get_proposal_receipt_evidence(
++    path: Path<(String, String)>,
++    state: State<ReceiptService>,
++) -> Result<Json<PromotionReceiptEvidence>, StatusCode> {
++    let Json(receipt) = get_proposal_receipt(
++        path,
++        Query(ReceiptQuery {
++            include_evidence: true,
++        }),
++        state,
++    )
++    .await?;
++    receipt
++        .evidence
++        .map(Json)
++        .ok_or(StatusCode::INTERNAL_SERVER_ERROR)
++}
+diff --git a/aether-rs/crates/services/Cargo.toml b/aether-rs/crates/services/Cargo.toml
+index 45841c2feba73cac09df33f501491fe400d8c076..a6e27a6aaa371a126f6343b9ecfb035e0e359a54 100644
+--- a/aether-rs/crates/services/Cargo.toml
++++ b/aether-rs/crates/services/Cargo.toml
+@@ -19,3 +19,6 @@ uuid = { workspace = true }
+ chrono = { workspace = true }
+ anyhow = { workspace = true }
+ tracing = { workspace = true }
++
++[lints.rust]
++unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+diff --git a/aether-rs/crates/services/src/lib.rs b/aether-rs/crates/services/src/lib.rs
+index e225777c70d987c578a7356b25653a444b66b045..357990de335c6c8f7b4c0dbe805acf8de61bcb0f 100644
+--- a/aether-rs/crates/services/src/lib.rs
++++ b/aether-rs/crates/services/src/lib.rs
+@@ -1,6 +1,9 @@
+ pub mod gate_runner;
+ pub mod promotion_engine;
+ pub mod promotion_orchestrator;
++pub mod receipt_attempts;
++pub mod receipt_core;
++pub mod receipt_service;
+ pub mod trust_service;
+ 
+ // Backend-specific type aliases.
+diff --git a/aether-rs/crates/services/src/promotion_orchestrator.rs b/aether-rs/crates/services/src/promotion_orchestrator.rs
+index 2be12af40979e7e4cbe56115fba69ffb26b6f901..6c17daea5dab69f3cd36fb78dc5162f8f7f330f7 100644
+--- a/aether-rs/crates/services/src/promotion_orchestrator.rs
++++ b/aether-rs/crates/services/src/promotion_orchestrator.rs
+@@ -242,6 +242,26 @@ impl PromotionOrchestrator {
+         trust_timings: std::collections::HashMap<String, f64>,
+         active_dot: Option<&crdt::causality::Dot>,
+         meet_frontier_clock: Option<&crdt::causality::VersionVector>,
++    ) -> Result<OrchestratedPromotion, OrchestrationError> {
++        self.orchestrate_promotion_recording(
++            repo, proposals, base_snapshot_ids, trust_score, trust_timings,
++            active_dot, meet_frontier_clock, &mut crate::receipt_attempts::FailedAttempts::default(),
++        ).await
++    }
++
++    /// Same evaluation and selection as the ordinary entry point, with a
++    /// request-local destination for gate evidence lost during fallback.
++    #[allow(clippy::too_many_arguments)]
++    pub async fn orchestrate_promotion_recording(
++        &self,
++        repo: &Repository,
++        proposals: &[Proposal],
++        base_snapshot_ids: &[String],
++        trust_score: f64,
++        trust_timings: std::collections::HashMap<String, f64>,
++        active_dot: Option<&crdt::causality::Dot>,
++        meet_frontier_clock: Option<&crdt::causality::VersionVector>,
++        attempts: &mut crate::receipt_attempts::FailedAttempts,
+     ) -> Result<OrchestratedPromotion, OrchestrationError> {
+         let mut timings = std::collections::HashMap::new();
+ 
+@@ -355,6 +375,9 @@ impl PromotionOrchestrator {
+                 timings.insert("t_gates".to_string(), t_gate.elapsed().as_secs_f64() * 1000.0);
+ 
+                 gates_passed = Self::all_required_gates_pass(&gate_results, &gates);
++                if !gates_passed {
++                    attempts.capture("initial", &included, &gate_results);
++                }
+                 run_gates_res = gate_results;
+                 final_snapshot_id = snapshot_id;
+                 final_state_hash = state_hash;
+@@ -515,6 +538,7 @@ impl PromotionOrchestrator {
+                         final_total_bytes = bytes;
+                         temp_workspace = temp_p_workspace;
+                     } else {
++                        attempts.capture("fallback", std::slice::from_ref(&p), &gate_results);
+                         tracing::info!("sequential_degradation_rejected: {}", p.id);
+                         rejected_proposals.push((p.id.clone(), "sequential_degradation_gate_failed".to_string()));
+                         let _ = std::fs::remove_dir_all(&temp_p_workspace);
+@@ -547,6 +571,9 @@ impl PromotionOrchestrator {
+             serde_json::from_str(&repo.gate_config.clone().unwrap_or_default()).unwrap_or_default();
+         let (final_score, policy_score, raw_score) =
+             engine.compute_score(lead_proposal, &run_gates_res, &gates, trust_score);
++        if policy_score == 0.0 {
++            attempts.capture("policy", &included, &run_gates_res);
++        }
+         timings.insert("t_trust_math".to_string(), t_trust.elapsed().as_secs_f64() * 1000.0);
+ 
+         Ok(OrchestratedPromotion {
+diff --git a/aether-rs/crates/services/src/receipt_attempts.rs b/aether-rs/crates/services/src/receipt_attempts.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ccd4e3d6245d1eccf87ba646d14d1841441486d7
+--- /dev/null
++++ b/aether-rs/crates/services/src/receipt_attempts.rs
+@@ -0,0 +1,89 @@
++//! Failed evaluations that would otherwise disappear with their workspaces.
++//! Keep these independent from the scorer's aether_gate_results input.
++use crate::{db, receipt_core, receipt_service::map_gate_status};
++use models::entities::{GateResult, Proposal};
++use sqlx::Error;
++
++struct Evaluation {
++    stage: &'static str,
++    members: Vec<String>,
++    results: Vec<GateResult>,
++}
++
++/// One promotion request owns one collection, including its fallback attempts.
++#[derive(Default)]
++pub struct FailedAttempts {
++    evaluations: Vec<Evaluation>,
++}
++
++impl FailedAttempts {
++    /// Called only on a negative required-gate or policy decision. This never
++    /// runs a gate, changes the live evidence, or consults the database.
++    pub(crate) fn capture(
++        &mut self,
++        stage: &'static str,
++        members: &[Proposal],
++        results: &[GateResult],
++    ) {
++        let statuses: Vec<_> = results.iter().map(|g| map_gate_status(&g.status)).collect();
++        if receipt_core::contains_failure(&statuses) {
++            self.evaluations.push(Evaluation {
++                stage,
++                members: members.iter().map(|p| p.id.clone()).collect(),
++                results: results.to_vec(),
++            });
++        }
++    }
++
++    /// The caller has already finished promotion and released its transaction.
++    /// Await durability before replying. An archive outage must not replace the
++    /// completed promotion result with an error or cause a retry of the gates.
++    pub async fn finish<T>(self, pool: &db::Pool, decision: T) -> T {
++        if !self.evaluations.is_empty() {
++            if let Err(error) = self.append(pool).await {
++                tracing::error!(%error, "Could not retain failed promotion gate evidence");
++            }
++        }
++        decision
++    }
++
++    async fn append(self, pool: &db::Pool) -> Result<(), Error> {
++        let mut tx = pool.begin().await?;
++        for evaluation in self.evaluations {
++            let Some(first) = evaluation.results.first() else {
++                continue;
++            };
++            // GateRunner supplies a single repository, attribution and snapshot
++            // to every gate in one run. Never archive a mixed payload.
++            if evaluation.results.iter().any(|g| {
++                g.repo_id != first.repo_id
++                    || g.snapshot_id != first.snapshot_id
++                    || g.proposal_id != first.proposal_id
++            }) {
++                return Err(Error::Protocol(
++                    "inconsistent receipt gate attribution".into(),
++                ));
++            }
++            let statuses: Vec<_> = evaluation.results.iter().map(|g| &g.status).collect();
++            sqlx::query(
++                "INSERT INTO aether_receipt_gate_attempts
++                 (repo_id, id, stage, proposal_ids, proposal_id, statuses, gate_results)
++                 VALUES ($1, $2, $3, $4, $5, $6, $7)",
++            )
++            .bind(&first.repo_id)
++            .bind(&first.snapshot_id)
++            .bind(evaluation.stage)
++            .bind(encode(&evaluation.members)?)
++            .bind(&first.proposal_id)
++            .bind(encode(&statuses)?)
++            .bind(encode(&evaluation.results)?)
++            .execute(&mut *tx)
++            .await?;
++        }
++        tx.commit().await
++    }
++}
++
++fn encode(value: &impl serde::Serialize) -> Result<String, Error> {
++    serde_json::to_string(value).map_err(|error| Error::Protocol(error.to_string()))
++}
+diff --git a/aether-rs/crates/services/src/receipt_core.rs b/aether-rs/crates/services/src/receipt_core.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..70204a03bc34e6c95794d62dd203febd95e70120
+--- /dev/null
++++ b/aether-rs/crates/services/src/receipt_core.rs
+@@ -0,0 +1,537 @@
++//! Executable receipt decisions. Only contracts and proof blocks are conditional.
++//! Identifiers are compared as exact UTF-8 bytes after JSON decoding.
++#[cfg(verus_keep_ghost)]
++use vstd::prelude::*;
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Status {
++    Ingested,
++    Pending,
++    Evaluating,
++    Promoted,
++    Rejected,
++    Quarantined,
++    Superseded,
++}
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Outcome {
++    Promoted,
++    InProgress,
++    NotPromoted,
++}
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Reason {
++    AwaitingPromotion,
++    GateFailed,
++    ApplyFailed,
++    SupersededByConflict,
++    Superseded,
++    Quarantined,
++    Rejected,
++    ExcludedFromPromotion,
++    MissingPromotionRecord,
++}
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum Rejection {
++    Gate,
++    Apply,
++    Unspecified,
++}
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug, Clone, Copy)]
++pub struct Signals {
++    pub rejection: Rejection,
++    pub conflict: bool,
++}
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug)]
++pub struct Promotion {
++    pub id: String,
++    pub to_head_id: Vec<u8>,
++    pub to_head_sequence: i64,
++    pub included: Vec<Vec<u8>>,
++    pub excluded: Vec<Vec<u8>>,
++}
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug)]
++pub struct Revision<'a> {
++    pub promotion: &'a Promotion,
++    pub is_current_head: bool,
++}
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug)]
++pub struct Decision<'a> {
++    pub made_it_in: bool,
++    pub outcome: Outcome,
++    pub revision: Option<Revision<'a>>,
++    pub reason: Option<Reason>,
++}
++
++#[cfg(verus_keep_ghost)]
++verus! {
++    pub open spec fn member(ids: Seq<Vec<u8>>, target: Seq<u8>) -> bool {
++        exists|k: int| 0 <= k < ids.len() && (#[trigger] ids[k])@ == target
++    }
++
++    pub open spec fn included(p: Seq<Promotion>, t: Seq<u8>, i: int) -> bool {
++        member(p[i].included@, t)
++    }
++
++    pub open spec fn excluded(p: Seq<Promotion>, t: Seq<u8>, n: int) -> bool {
++        exists|k: int| 0 <= k < n && member((#[trigger] p[k]).excluded@, t)
++    }
++
++    pub open spec fn first(p: Seq<Promotion>, t: Seq<u8>, n: int, hit: Option<usize>) -> bool {
++        match hit {
++            Some(i) => i < n && included(p, t, i as int)
++                && forall|k: int| 0 <= k < i ==> !(#[trigger] included(p, t, k)),
++            None => forall|k: int| 0 <= k < n ==> !(#[trigger] included(p, t, k)),
++        }
++    }
++
++    pub open spec fn active(status: Status) -> bool {
++        status == Status::Ingested || status == Status::Pending || status == Status::Evaluating
++    }
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(ret =>
++    ensures ret <==> (exists|k: int| 0 <= k < ids@.len() && (#[trigger] ids@[k])@ == target@)
++))]
++pub fn contains_id(ids: &[Vec<u8>], target: &[u8]) -> bool {
++    let mut i = 0usize;
++    #[cfg_attr(verus_keep_ghost, verus_spec(
++        invariant i <= ids.len(),
++            forall|k: int| 0 <= k < i ==> (#[trigger] ids@[k])@ != target@,
++        decreases ids.len() - i,
++    ))]
++    while i < ids.len() {
++        if same_id(&ids[i], target) {
++            return true;
++        }
++        i += 1;
++    }
++    false
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(ret =>
++    ensures ret <==> (a@ == b@)
++))]
++pub fn same_id(a: &[u8], b: &[u8]) -> bool {
++    if a.len() != b.len() {
++        return false;
++    }
++    let mut i = 0usize;
++    #[cfg_attr(verus_keep_ghost, verus_spec(
++        invariant i <= a.len(), a.len() == b.len(),
++            forall|k: int| 0 <= k < i ==> (#[trigger] a@[k]) == b@[k],
++        decreases a.len() - i,
++    ))]
++    while i < a.len() {
++        if a[i] != b[i] {
++            return false;
++        }
++        i += 1;
++    }
++    #[cfg(verus_keep_ghost)]
++    proof! { assert(a@ =~= b@); }
++    true
++}
++
++/// Find the first inclusion in destination order, and any recorded exclusion.
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures
++        first(rows@, target@, rows@.len() as int, result.0),
++        result.1 <==> excluded(rows@, target@, rows@.len() as int),
++        result.0.is_some() <==> (exists|k: int| 0 <= k < rows@.len()
++            && #[trigger] included(rows@, target@, k)),
++))]
++pub fn scan_history(rows: &[Promotion], target: &[u8]) -> (Option<usize>, bool) {
++    let mut i = 0usize;
++    let mut landing = None;
++    let mut was_excluded = false;
++    #[cfg_attr(verus_keep_ghost, verus_spec(
++        invariant i <= rows.len(),
++            first(rows@, target@, i as int, landing),
++            was_excluded <==> excluded(rows@, target@, i as int),
++        decreases rows.len() - i,
++    ))]
++    while i < rows.len() {
++        if landing.is_none() && contains_id(&rows[i].included, target) {
++            landing = Some(i);
++        }
++        if contains_id(&rows[i].excluded, target) {
++            was_excluded = true;
++        }
++        i += 1;
++    }
++    (landing, was_excluded)
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(outcome =>
++    ensures
++        (outcome == Outcome::Promoted) <==> included_in_promotion,
++        (outcome == Outcome::InProgress) <==> !included_in_promotion && is_pending_status,
++        (outcome == Outcome::NotPromoted) <==> !included_in_promotion && !is_pending_status,
++))]
++pub fn decide(included_in_promotion: bool, is_pending_status: bool) -> Outcome {
++    if included_in_promotion {
++        Outcome::Promoted
++    } else if is_pending_status {
++        Outcome::InProgress
++    } else {
++        Outcome::NotPromoted
++    }
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures result <==> active(status),
++))]
++pub fn is_in_progress_status(status: Status) -> bool {
++    matches!(
++        status,
++        Status::Ingested | Status::Pending | Status::Evaluating
++    )
++}
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug, Clone, Copy)]
++pub enum GateStatus {
++    Pending,
++    Running,
++    Pass,
++    Fail,
++    Skip,
++    Error,
++}
++
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug)]
++pub struct Gate {
++    pub assigned_to: Option<Vec<u8>>,
++    pub in_snapshot: bool,
++    pub status: GateStatus,
++}
++
++#[cfg(verus_keep_ghost)]
++verus! {
++    pub open spec fn relevant(g: Gate, target: Seq<u8>) -> bool {
++        match g.assigned_to {
++            Some(id) => id@ == target,
++            None => g.in_snapshot,
++        }
++    }
++
++    pub open spec fn failed(g: Gate, target: Seq<u8>) -> bool {
++        relevant(g, target) && (g.status == GateStatus::Fail || g.status == GateStatus::Error)
++    }
++
++    pub open spec fn any_failure(gates: Seq<Gate>, t: Seq<u8>) -> bool {
++        exists|k: int| 0 <= k < gates.len() && failed(#[trigger] gates[k], t)
++    }
++
++    pub open spec fn explains(
++        reason: Reason, s: Status, signals: Signals, gate: bool, exclusion: bool,
++    ) -> bool {
++        let rejected = s == Status::Rejected;
++        let explicit_apply = rejected && signals.rejection == Rejection::Apply;
++        let explicit_gate = rejected && signals.rejection == Rejection::Gate;
++        let fallback = (active(s) || rejected) && !explicit_apply && !explicit_gate;
++        match reason {
++            Reason::MissingPromotionRecord => s == Status::Promoted,
++            Reason::Quarantined => s == Status::Quarantined,
++            Reason::SupersededByConflict => s == Status::Superseded && signals.conflict,
++            Reason::Superseded => s == Status::Superseded && !signals.conflict,
++            Reason::ApplyFailed => explicit_apply,
++            Reason::GateFailed => explicit_gate || (fallback && gate),
++            Reason::ExcludedFromPromotion => fallback && !gate && exclusion,
++            Reason::Rejected => fallback && !gate && !exclusion && rejected,
++            Reason::AwaitingPromotion => active(s) && !gate && !exclusion,
++        }
++    }
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures result <==> relevant(*gate, target@),
++))]
++pub fn gate_applies(gate: &Gate, target: &[u8]) -> bool {
++    match &gate.assigned_to {
++        Some(id) => same_id(id, target),
++        None => gate.in_snapshot,
++    }
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures result <==> any_failure(gates@, target@),
++))]
++pub fn has_failed_gate(gates: &[Gate], target: &[u8]) -> bool {
++    let mut i = 0usize;
++    #[cfg_attr(verus_keep_ghost, verus_spec(
++        invariant i <= gates.len(),
++            forall|k: int| 0 <= k < i ==> !failed(#[trigger] gates@[k], target@),
++        decreases gates.len() - i,
++    ))]
++    while i < gates.len() {
++        let gate = &gates[i];
++        if gate_applies(gate, target) && matches!(gate.status, GateStatus::Fail | GateStatus::Error)
++        {
++            return true;
++        }
++        i += 1;
++    }
++    false
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures explains(result, status, signals, gate, exclusion),
++))]
++pub fn explain(status: Status, signals: Signals, gate: bool, exclusion: bool) -> Reason {
++    match status {
++        Status::Promoted => Reason::MissingPromotionRecord,
++        Status::Quarantined => Reason::Quarantined,
++        Status::Superseded => {
++            if signals.conflict {
++                Reason::SupersededByConflict
++            } else {
++                Reason::Superseded
++            }
++        }
++        Status::Rejected if matches!(signals.rejection, Rejection::Apply) => Reason::ApplyFailed,
++        Status::Rejected if matches!(signals.rejection, Rejection::Gate) => Reason::GateFailed,
++        _ if gate => Reason::GateFailed,
++        _ if exclusion => Reason::ExcludedFromPromotion,
++        Status::Rejected => Reason::Rejected,
++        _ => Reason::AwaitingPromotion,
++    }
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures result <==> match current_id {
++        Some(id) => id@ == promotion.to_head_id@ && sequence == promotion.to_head_sequence,
++        None => false,
++    },
++))]
++pub fn is_current_head(current_id: Option<&[u8]>, sequence: i64, promotion: &Promotion) -> bool {
++    match current_id {
++        Some(id) => same_id(id, &promotion.to_head_id) && sequence == promotion.to_head_sequence,
++        None => false,
++    }
++}
++
++/// Decoded headers from the receipt-only archive. Logs are fetched separately.
++#[cfg_attr(verus_keep_ghost, verifier::verify)]
++#[derive(Debug)]
++pub struct Attempt {
++    pub members: Vec<Vec<u8>>,
++    pub assigned_to: Option<Vec<u8>>,
++    pub statuses: Vec<GateStatus>,
++}
++
++#[cfg(verus_keep_ghost)]
++verus! {
++    pub open spec fn failed_statuses(statuses: Seq<GateStatus>) -> bool {
++        exists|i: int| 0 <= i < statuses.len()
++            && ((#[trigger] statuses[i]) == GateStatus::Fail || statuses[i] == GateStatus::Error)
++    }
++
++    pub open spec fn failed_for(a: Attempt, target: Seq<u8>) -> bool {
++        member(a.members@, target)
++            && (match a.assigned_to { Some(id) => id@ == target, None => true })
++            && failed_statuses(a.statuses@)
++    }
++
++    pub open spec fn archived_failure(attempts: Seq<Attempt>, target: Seq<u8>) -> bool {
++        exists|i: int| 0 <= i < attempts.len() && failed_for(#[trigger] attempts[i], target)
++    }
++
++    pub open spec fn first_at(p: Seq<Promotion>, t: Seq<u8>, i: int) -> bool {
++        0 <= i < p.len() && included(p,t,i)
++            && forall|j: int| 0 <= j < i ==> !(#[trigger] included(p, t, j))
++    }
++
++    pub open spec fn selection(
++        p: Seq<Promotion>, t: Seq<u8>, s: Status, head: (Option<&[u8]>, i64), d: Decision,
++    ) -> bool {
++        &&& d.made_it_in == (exists|k: int| 0 <= k < p.len() && #[trigger] included(p,t,k))
++        &&& d.outcome == (if d.made_it_in { Outcome::Promoted }
++            else if active(s) { Outcome::InProgress } else { Outcome::NotPromoted })
++        &&& d.made_it_in == d.revision.is_some()
++        &&& match d.revision {
++            Some(rev) => {
++                (exists|i: int| first_at(p,t,i) && (#[trigger] p[i]) == *rev.promotion)
++                && (rev.is_current_head <==> match head.0 {
++                    Some(id) => id@ == rev.promotion.to_head_id@
++                        && head.1 == rev.promotion.to_head_sequence,
++                    None => false,
++                })
++            }
++            None => true,
++        }
++    }
++
++    // The executable function below establishes selection for every history
++    // of attempts. Even with different reasons, two such decisions agree on
++    // both the outcome and the complete landing record.
++    pub proof fn attempts_preserve_selection(
++        p: Seq<Promotion>, t: Seq<u8>, s: Status, head: (Option<&[u8]>, i64),
++        a: Decision, b: Decision,
++    )
++        requires selection(p,t,s,head,a), selection(p,t,s,head,b),
++        ensures a.made_it_in == b.made_it_in, a.outcome == b.outcome, a.revision == b.revision,
++    {
++        if let (Some(x), Some(y)) = (a.revision, b.revision) {
++            let i = choose|i: int| first_at(p,t,i) && (#[trigger] p[i]) == *x.promotion;
++            let j = choose|j: int| first_at(p,t,j) && (#[trigger] p[j]) == *y.promotion;
++            if i < j { assert(!included(p,t,i)); }
++            if j < i { assert(!included(p,t,j)); }
++            assert(i == j);
++        }
++    }
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures result <==> failed_statuses(statuses@),
++))]
++pub fn contains_failure(statuses: &[GateStatus]) -> bool {
++    let mut i = 0usize;
++    #[cfg_attr(verus_keep_ghost, verus_spec(
++        invariant i <= statuses.len(),
++            forall|k: int| 0 <= k < i ==> (#[trigger] statuses@[k]) != GateStatus::Fail
++                && statuses@[k] != GateStatus::Error,
++        decreases statuses.len() - i,
++    ))]
++    while i < statuses.len() {
++        if matches!(statuses[i], GateStatus::Fail | GateStatus::Error) {
++            return true;
++        }
++        i += 1;
++    }
++    false
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures result <==> failed_for(*attempt, target@),
++))]
++pub fn attempt_failed_for(attempt: &Attempt, target: &[u8]) -> bool {
++    if !contains_id(&attempt.members, target) {
++        return false;
++    }
++    if let Some(id) = &attempt.assigned_to {
++        if !same_id(id, target) {
++            return false;
++        }
++    }
++    contains_failure(&attempt.statuses)
++}
++
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures result <==> archived_failure(attempts@, target@),
++))]
++pub fn has_failed_attempt(attempts: &[Attempt], target: &[u8]) -> bool {
++    let mut i = 0usize;
++    #[cfg_attr(verus_keep_ghost, verus_spec(
++        invariant i <= attempts.len(),
++            forall|k: int| 0 <= k < i ==> !failed_for(#[trigger] attempts@[k], target@),
++        decreases attempts.len() - i,
++    ))]
++    while i < attempts.len() {
++        if attempt_failed_for(&attempts[i], target) {
++            return true;
++        }
++        i += 1;
++    }
++    false
++}
++
++/// Project currentness without discarding the storage flag.
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures result.1 == recorded,
++        result.0 <==> match current_id {
++            Some(id) => id@ == row_id@ && sequence == row_sequence,
++            None => false,
++        },
++))]
++pub fn head_flags(
++    current_id: Option<&[u8]>,
++    sequence: i64,
++    row_id: &[u8],
++    row_sequence: i64,
++    recorded: bool,
++) -> (bool, bool) {
++    let current = match current_id {
++        Some(id) => same_id(id, row_id) && sequence == row_sequence,
++        None => false,
++    };
++    (current, recorded)
++}
++
++/// A returned revision borrows the actual matched row. No other row supplies
++/// its identifiers or sequence. This computation has no evidence-mode input.
++#[cfg_attr(verus_keep_ghost, verus_spec(result =>
++    ensures
++        result.made_it_in <==> (exists|k: int| 0 <= k < rows@.len()
++            && #[trigger] included(rows@, target@, k)),
++        result.made_it_in <==> (result.outcome == Outcome::Promoted),
++        (result.outcome == Outcome::InProgress) <==> !result.made_it_in && active(status),
++        (result.outcome == Outcome::NotPromoted) <==> !result.made_it_in && !active(status),
++        result.made_it_in <==> result.revision.is_some(),
++        result.made_it_in <==> result.reason.is_none(),
++        selection(rows@, target@, status, head, result),
++        !result.made_it_in && active(status) && archived_failure(attempts@, target@)
++            ==> result.reason == Some(Reason::GateFailed),
++        !result.made_it_in && status == Status::Rejected && signals.rejection != Rejection::Apply
++            && archived_failure(attempts@, target@) ==> result.reason == Some(Reason::GateFailed),
++        match result.reason {
++            Some(reason) => explains(reason, status, signals,
++                any_failure(gates@, target@) || archived_failure(attempts@, target@),
++                excluded(rows@, target@, rows@.len() as int)),
++            None => true,
++        },
++))]
++pub fn build_receipt_from_evidence<'a>(
++    rows: &'a [Promotion],
++    gates: &[Gate],
++    attempts: &[Attempt],
++    target: &[u8],
++    status: Status,
++    signals: Signals,
++    head: (Option<&[u8]>, i64),
++) -> Decision<'a> {
++    let (current_id, sequence) = head;
++    let (landing, exclusion) = scan_history(rows, target);
++    let made_it_in = landing.is_some();
++    let outcome = decide(made_it_in, is_in_progress_status(status));
++    let (revision, reason) = match landing {
++        Some(i) => {
++            let promotion = &rows[i];
++            let is_current_head = is_current_head(current_id, sequence, promotion);
++            (
++                Some(Revision {
++                    promotion,
++                    is_current_head,
++                }),
++                None,
++            )
++        }
++        None => {
++            let gate = has_failed_gate(gates, target) || has_failed_attempt(attempts, target);
++            (None, Some(explain(status, signals, gate, exclusion)))
++        }
++    };
++    Decision {
++        made_it_in,
++        outcome,
++        revision,
++        reason,
++    }
++}
+diff --git a/aether-rs/crates/services/src/receipt_service.rs b/aether-rs/crates/services/src/receipt_service.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..80b9cc79652caa48cc451d8454865d3329ba2e58
+--- /dev/null
++++ b/aether-rs/crates/services/src/receipt_service.rs
+@@ -0,0 +1,625 @@
++//! Read a single database snapshot without running any promotion machinery.
++//! SQLite and PostgreSQL both support numbered dollar parameters.
++use crate::{db, receipt_core as core};
++use core::{Gate, Reason, Rejection, Signals};
++use models::entities::{
++    AetherHead, ConflictSet, GateResult, GateStatus, OperationGraphNode, Promotion, Proposal,
++    ProposalStatus, Snapshot,
++};
++use models::receipt::{
++    FailedGateAttempt, NonPromotionReason, PromotionReceipt, PromotionReceiptEvidence,
++    ReachedRevision, ReceiptHead, ReceiptMetricEvent, ReceiptOutcome, ReceiptReasonCode,
++};
++use sqlx::{Connection, Database, Error, FromRow, QueryBuilder};
++use std::collections::BTreeSet;
++
++type Db = <db::Connection as Connection>::Database;
++
++#[derive(Clone)]
++pub struct ReceiptService {
++    pool: db::Pool,
++}
++
++#[derive(FromRow)]
++struct Context {
++    status: ProposalStatus,
++    conflict_set_id: Option<String>,
++    head_id: Option<String>,
++    head_sequence: i64,
++}
++
++#[derive(FromRow)]
++struct ReceiptPromotionRow {
++    id: String,
++    to_head_id: String,
++    to_head_sequence: i64,
++    included_proposals: String,
++    excluded_proposals: String,
++}
++
++#[derive(FromRow)]
++struct GateRow {
++    id: String,
++    proposal_id: Option<String>,
++    status: GateStatus,
++    snapshot_members: Option<String>,
++}
++
++fn decode_ids(raw: &str) -> Result<Vec<Vec<u8>>, serde_json::Error> {
++    serde_json::from_str::<Vec<String>>(raw)
++        .map(|ids| ids.into_iter().map(String::into_bytes).collect())
++}
++
++fn includes(raw: &str, proposal: &str) -> bool {
++    decode_ids(raw).is_ok_and(|ids| core::contains_id(&ids, proposal.as_bytes()))
++}
++
++fn decode_history(rows: Vec<ReceiptPromotionRow>) -> (Vec<core::Promotion>, bool) {
++    let mut incomplete = false;
++    let mut decode = |raw: &str| {
++        decode_ids(raw).unwrap_or_else(|_| {
++            incomplete = true;
++            Vec::new()
++        })
++    };
++    let history = rows
++        .into_iter()
++        .map(|row| core::Promotion {
++            id: row.id,
++            to_head_id: row.to_head_id.into_bytes(),
++            to_head_sequence: row.to_head_sequence,
++            included: decode(&row.included_proposals),
++            excluded: decode(&row.excluded_proposals),
++        })
++        .collect();
++    (history, incomplete)
++}
++
++fn map_proposal_status(status: &ProposalStatus) -> core::Status {
++    match status {
++        ProposalStatus::Ingested => core::Status::Ingested,
++        ProposalStatus::Pending => core::Status::Pending,
++        ProposalStatus::Evaluating => core::Status::Evaluating,
++        ProposalStatus::Promoted => core::Status::Promoted,
++        ProposalStatus::Rejected => core::Status::Rejected,
++        ProposalStatus::Quarantined => core::Status::Quarantined,
++        ProposalStatus::Superseded => core::Status::Superseded,
++    }
++}
++
++pub(crate) fn map_gate_status(status: &GateStatus) -> core::GateStatus {
++    match status {
++        GateStatus::Pending => core::GateStatus::Pending,
++        GateStatus::Running => core::GateStatus::Running,
++        GateStatus::Pass => core::GateStatus::Pass,
++        GateStatus::Fail => core::GateStatus::Fail,
++        GateStatus::Skip => core::GateStatus::Skip,
++        GateStatus::Error => core::GateStatus::Error,
++    }
++}
++
++fn map_outcome(outcome: core::Outcome) -> ReceiptOutcome {
++    match outcome {
++        core::Outcome::Promoted => ReceiptOutcome::Promoted,
++        core::Outcome::InProgress => ReceiptOutcome::InProgress,
++        core::Outcome::NotPromoted => ReceiptOutcome::NotPromoted,
++    }
++}
++
++fn map_reason_code(code: Reason) -> ReceiptReasonCode {
++    match code {
++        Reason::AwaitingPromotion => ReceiptReasonCode::AwaitingPromotion,
++        Reason::GateFailed => ReceiptReasonCode::GateFailed,
++        Reason::ApplyFailed => ReceiptReasonCode::ApplyFailed,
++        Reason::SupersededByConflict => ReceiptReasonCode::SupersededByConflict,
++        Reason::Superseded => ReceiptReasonCode::Superseded,
++        Reason::Quarantined => ReceiptReasonCode::Quarantined,
++        Reason::Rejected => ReceiptReasonCode::Rejected,
++        Reason::ExcludedFromPromotion => ReceiptReasonCode::ExcludedFromPromotion,
++        Reason::MissingPromotionRecord => ReceiptReasonCode::MissingPromotionRecord,
++    }
++}
++
++fn describe(reason: Reason, winner: Option<String>) -> NonPromotionReason {
++    let summary = match reason {
++        Reason::AwaitingPromotion => "The proposal is still awaiting promotion.",
++        Reason::GateFailed => "A gate failed or errored on a recorded attempt.",
++        Reason::ApplyFailed => "Aether could not apply the proposed change.",
++        Reason::SupersededByConflict => "A conflict or overlap superseded this proposal.",
++        Reason::Superseded => "The proposal was superseded.",
++        Reason::Quarantined => "The proposal is quarantined.",
++        Reason::Rejected => "The proposal was rejected.",
++        Reason::ExcludedFromPromotion => "A promotion explicitly excluded this proposal.",
++        Reason::MissingPromotionRecord => "Status is PROMOTED but no matching promotion was found.",
++    };
++    NonPromotionReason {
++        code: map_reason_code(reason),
++        summary: summary.into(),
++        superseded_by: if reason == Reason::SupersededByConflict {
++            winner
++        } else {
++            None
++        },
++    }
++}
++
++// Free text and command output never become part of a short receipt.
++fn classify_rejection(raw: Option<&str>) -> Rejection {
++    match raw {
++        Some("sequential_degradation_gate_failed") => Rejection::Gate,
++        Some(s) if s.starts_with("sequential_degradation_apply_failed:") => Rejection::Apply,
++        _ => Rejection::Unspecified,
++    }
++}
++
++fn path_segment(id: &str) -> String {
++    use std::fmt::Write;
++    let mut result = String::new();
++    for byte in id.bytes() {
++        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'~' | b'.') {
++            result.push(char::from(byte));
++        } else {
++            write!(result, "%{byte:02X}").expect("writing to a String is infallible");
++        }
++    }
++    result
++}
++
++async fn load_signals(
++    conn: &mut db::Connection,
++    repo: &str,
++    proposal: &str,
++    ctx: &Context,
++    full: bool,
++) -> Result<(Signals, Option<String>, Vec<ConflictSet>), Error> {
++    let mut signals = Signals {
++        rejection: Rejection::Unspecified,
++        conflict: false,
++    };
++    let mut winner = None;
++    let mut conflicts = Vec::new();
++    if full || ctx.status == ProposalStatus::Superseded {
++        conflicts = sqlx::query_as::<_, ConflictSet>(
++            "SELECT * FROM aether_conflict_sets WHERE repo_id = $1 ORDER BY created_at DESC, id DESC",
++        )
++        .bind(repo)
++        .fetch_all(&mut *conn)
++        .await?;
++        conflicts.retain(|c| {
++            ctx.conflict_set_id.as_ref() == Some(&c.id) || includes(&c.proposal_ids, proposal)
++        });
++        winner = conflicts
++            .iter()
++            .filter(|c| c.resolved)
++            .filter_map(|c| c.active_choice_id.as_deref())
++            .find(|id| !id.is_empty() && *id != proposal)
++            .map(str::to_owned);
++        signals.conflict = winner.is_some();
++    }
++    let kind = match ctx.status {
++        ProposalStatus::Rejected => "STATUS_REJECTED",
++        ProposalStatus::Superseded => "STATUS_SUPERSEDED",
++        _ => return Ok((signals, winner, conflicts)),
++    };
++    let last = sqlx::query_scalar::<_, Option<String>>(
++        "SELECT event_reason FROM aether_system_metric_events
++         WHERE repo_id = $1 AND proposal_id = $2 AND upper(event_type) = $3
++         ORDER BY created_at DESC, id DESC LIMIT 1",
++    )
++    .bind(repo)
++    .bind(proposal)
++    .bind(kind)
++    .fetch_optional(&mut *conn)
++    .await?
++    .flatten();
++    if ctx.status == ProposalStatus::Rejected {
++        signals.rejection = classify_rejection(last.as_deref());
++    } else if let Some(reason) = last {
++        if matches!(
++            reason.as_str(),
++            "spatial_batching_exclusion" | "sequential_degradation_overlap"
++        ) {
++            signals.conflict = true;
++        } else if let Some(id) = reason.strip_prefix("Superseded by ") {
++            if id != proposal && !id.is_empty() && !id.contains(char::is_whitespace) {
++                // A free-text ID alone is insufficient to identify a winning proposal.
++                let known = sqlx::query_scalar::<_, String>(
++                    "SELECT id FROM aether_proposals WHERE repo_id = $1 AND id = $2",
++                )
++                .bind(repo)
++                .bind(id)
++                .fetch_optional(&mut *conn)
++                .await?;
++                winner = winner.or(known);
++                signals.conflict = winner.is_some();
++            }
++        }
++    }
++    Ok((signals, winner, conflicts))
++}
++
++async fn load_gates(
++    conn: &mut db::Connection,
++    repo: &str,
++    proposal: &str,
++    full: bool,
++) -> Result<(Vec<Gate>, Vec<String>), Error> {
++    // Snapshot IDs are unique. One join accounts for batch and direct gates once.
++    // The short path never selects stdout, stderr, command or gate name.
++    let rows = sqlx::query_as::<_, GateRow>(
++        "SELECT g.id, g.proposal_id, g.status, s.included_proposals AS snapshot_members
++         FROM aether_gate_results g
++         LEFT JOIN aether_snapshots s ON g.proposal_id IS NULL
++           AND s.id = g.snapshot_id AND s.repo_id = g.repo_id
++         WHERE g.repo_id = $1 AND (g.proposal_id = $2 OR g.proposal_id IS NULL)
++           AND ($3 OR g.status IN ('FAIL', 'ERROR')) ORDER BY g.id",
++    )
++    .bind(repo)
++    .bind(proposal)
++    .bind(full)
++    .fetch_all(&mut *conn)
++    .await?;
++    let mut gates = Vec::new();
++    let mut ids = Vec::new();
++    for row in rows {
++        let gate = Gate {
++            assigned_to: row.proposal_id.map(String::into_bytes),
++            in_snapshot: row
++                .snapshot_members
++                .as_deref()
++                .is_some_and(|s| includes(s, proposal)),
++            status: map_gate_status(&row.status),
++        };
++        if full && core::gate_applies(&gate, proposal.as_bytes()) {
++            ids.push(row.id);
++        }
++        gates.push(gate);
++    }
++    Ok((gates, ids))
++}
++
++#[derive(FromRow)]
++struct AttemptHeader {
++    id: String,
++    proposal_id: Option<String>,
++    proposal_ids: String,
++    statuses: String,
++}
++
++struct GateEvidence {
++    gates: Vec<Gate>,
++    gate_ids: Vec<String>,
++    attempts: Vec<core::Attempt>,
++    attempt_ids: Vec<String>,
++}
++
++fn decode<T: serde::de::DeserializeOwned>(json: &str) -> Result<T, Error> {
++    serde_json::from_str(json).map_err(|error| Error::Decode(Box::new(error)))
++}
++
++async fn gate_evidence(
++    conn: &mut db::Connection,
++    repo: &str,
++    proposal: &str,
++    full: bool,
++) -> Result<GateEvidence, Error> {
++    let (gates, gate_ids) = load_gates(conn, repo, proposal, full).await?;
++    let headers = sqlx::query_as::<_, AttemptHeader>(
++        "SELECT id, proposal_id, proposal_ids, statuses FROM aether_receipt_gate_attempts
++         WHERE repo_id = $1 AND (proposal_id = $2 OR proposal_id IS NULL) ORDER BY id",
++    )
++    .bind(repo)
++    .bind(proposal)
++    .fetch_all(&mut *conn)
++    .await?;
++    let mut attempts = Vec::new();
++    let mut attempt_ids = Vec::new();
++    for header in headers {
++        let statuses: Vec<GateStatus> = decode(&header.statuses)?;
++        let attempt = core::Attempt {
++            assigned_to: header.proposal_id.map(String::into_bytes),
++            members: decode_ids(&header.proposal_ids).map_err(|e| Error::Decode(Box::new(e)))?,
++            statuses: statuses.iter().map(map_gate_status).collect(),
++        };
++        if full && core::attempt_failed_for(&attempt, proposal.as_bytes()) {
++            attempt_ids.push(header.id);
++        }
++        attempts.push(attempt);
++    }
++    Ok(GateEvidence {
++        gates,
++        gate_ids,
++        attempts,
++        attempt_ids,
++    })
++}
++
++#[derive(FromRow)]
++struct ArchivedResults {
++    id: String,
++    stage: String,
++    proposal_ids: String,
++    gate_results: String,
++}
++
++async fn archived_results(
++    conn: &mut db::Connection,
++    repo: &str,
++    proposal: &str,
++    attempt_ids: &[String],
++    gate_results: &mut Vec<GateResult>,
++) -> Result<Vec<FailedGateAttempt>, Error> {
++    let rows: Vec<ArchivedResults> = load_by_ids(
++        conn,
++        "SELECT id, stage, proposal_ids, gate_results FROM aether_receipt_gate_attempts WHERE id",
++        repo,
++        attempt_ids,
++    )
++    .await?;
++    let mut attempts = Vec::new();
++    // A policy rejection may already have saved the same gate in SQLite.
++    let mut seen: BTreeSet<_> = gate_results.iter().map(|g| g.id.clone()).collect();
++    for row in rows {
++        let results: Vec<GateResult> = decode(&row.gate_results)?;
++        if results.iter().any(|g| {
++            g.repo_id != repo
++                || g.snapshot_id != row.id
++                || g.proposal_id.as_deref().is_some_and(|id| id != proposal)
++        }) {
++            return Err(Error::Protocol("invalid archived gate scope".into()));
++        }
++        attempts.push(FailedGateAttempt {
++            snapshot_id: row.id,
++            stage: row.stage,
++            proposal_ids: decode(&row.proposal_ids)?,
++            gate_result_ids: results.iter().map(|g| g.id.clone()).collect(),
++        });
++        gate_results.extend(results.into_iter().filter(|g| seen.insert(g.id.clone())));
++    }
++    Ok(attempts)
++}
++
++fn project_head(head: AetherHead, ctx: &Context) -> ReceiptHead {
++    let (is_canonical, recorded_is_canonical) = core::head_flags(
++        ctx.head_id.as_deref().map(str::as_bytes),
++        ctx.head_sequence,
++        head.id.as_bytes(),
++        head.sequence,
++        head.is_canonical,
++    );
++    ReceiptHead {
++        id: head.id,
++        repo_id: head.repo_id,
++        sequence: head.sequence,
++        snapshot_id: head.snapshot_id,
++        promotion_id: head.promotion_id,
++        created_at: head.created_at,
++        is_canonical,
++        recorded_is_canonical,
++    }
++}
++
++// Only private constant query prefixes are used here. Every ID is bound and
++// each batch is small enough for SQLite's traditional bind parameter limit.
++async fn load_by_ids<T>(
++    conn: &mut db::Connection,
++    select: &'static str,
++    repo: &str,
++    ids: &[String],
++) -> Result<Vec<T>, Error>
++where
++    T: Send + Unpin + for<'r> FromRow<'r, <Db as Database>::Row>,
++{
++    let mut rows = Vec::new();
++    for chunk in ids.chunks(500) {
++        let mut query = QueryBuilder::<Db>::new(select);
++        query.push(" IN (");
++        let mut values = query.separated(", ");
++        for id in chunk {
++            values.push_bind(id);
++        }
++        query
++            .push(") AND repo_id = ")
++            .push_bind(repo)
++            .push(" ORDER BY id");
++        rows.extend(query.build_query_as::<T>().fetch_all(&mut *conn).await?);
++    }
++    Ok(rows)
++}
++
++async fn full_evidence(
++    conn: &mut db::Connection,
++    repo: &str,
++    proposal: &str,
++    history: &[core::Promotion],
++    gate_data: &GateEvidence,
++    ctx: &Context,
++    conflict_sets: Vec<ConflictSet>,
++) -> Result<PromotionReceiptEvidence, Error> {
++    let target = proposal.as_bytes();
++    let promotions: Vec<_> = history
++        .iter()
++        .filter(|p| {
++            core::contains_id(&p.included, target) || core::contains_id(&p.excluded, target)
++        })
++        .map(|p| p.id.clone())
++        .collect();
++    let mut related_promotions: Vec<Promotion> = load_by_ids(
++        conn,
++        "SELECT * FROM aether_promotions WHERE id",
++        repo,
++        &promotions,
++    )
++    .await?;
++    related_promotions.sort_by(|a, b| {
++        (a.to_head_sequence, a.created_at, &a.id).cmp(&(b.to_head_sequence, b.created_at, &b.id))
++    });
++    let head_ids: Vec<_> = related_promotions
++        .iter()
++        .map(|p| p.to_head_id.clone())
++        .collect::<BTreeSet<_>>()
++        .into_iter()
++        .collect();
++    let heads: Vec<AetherHead> =
++        load_by_ids(conn, "SELECT * FROM aether_heads WHERE id", repo, &head_ids).await?;
++    let operation_nodes: Vec<OperationGraphNode> = load_by_ids(
++        conn,
++        "SELECT * FROM aether_operation_graph_nodes WHERE promotion_id",
++        repo,
++        &promotions,
++    )
++    .await?;
++    let mut gate_results: Vec<GateResult> = load_by_ids(
++        conn,
++        "SELECT * FROM aether_gate_results WHERE id",
++        repo,
++        &gate_data.gate_ids,
++    )
++    .await?;
++    // Include failed attempts and snapshots without gates, even when no
++    // canonical promotion exists. Direct links also cover legacy empty lists.
++    let candidates = sqlx::query_as::<_, (String, String)>(
++        "SELECT id, included_proposals FROM aether_snapshots WHERE repo_id = $1",
++    )
++    .bind(repo)
++    .fetch_all(&mut *conn)
++    .await?;
++    let mut snapshot_ids: BTreeSet<_> = candidates
++        .into_iter()
++        .filter(|(_, list)| includes(list, proposal))
++        .map(|(id, _)| id)
++        .collect();
++    snapshot_ids.extend(heads.iter().map(|h| h.snapshot_id.clone()));
++    snapshot_ids.extend(operation_nodes.iter().map(|n| n.snapshot_id.clone()));
++    snapshot_ids.extend(gate_results.iter().map(|g| g.snapshot_id.clone()));
++    let ids: Vec<_> = snapshot_ids.into_iter().collect();
++    let snapshots: Vec<Snapshot> =
++        load_by_ids(conn, "SELECT * FROM aether_snapshots WHERE id", repo, &ids).await?;
++    let failed_attempts = archived_results(
++        conn,
++        repo,
++        proposal,
++        &gate_data.attempt_ids,
++        &mut gate_results,
++    )
++    .await?;
++    let metric_events = sqlx::query_as::<_, ReceiptMetricEvent>(
++        "SELECT * FROM aether_system_metric_events WHERE repo_id = $1 AND proposal_id = $2
++         ORDER BY created_at, id",
++    )
++    .bind(repo)
++    .bind(proposal)
++    .fetch_all(&mut *conn)
++    .await?;
++    let proposal = sqlx::query_as::<_, Proposal>(
++        "SELECT * FROM aether_proposals WHERE repo_id = $1 AND id = $2",
++    )
++    .bind(repo)
++    .bind(proposal)
++    .fetch_one(&mut *conn)
++    .await?;
++    Ok(PromotionReceiptEvidence {
++        proposal,
++        related_promotions,
++        heads: heads
++            .into_iter()
++            .map(|head| project_head(head, ctx))
++            .collect(),
++        snapshots,
++        operation_nodes,
++        gate_results,
++        failed_attempts,
++        metric_events,
++        conflict_sets,
++    })
++}
++
++impl ReceiptService {
++    pub fn new(pool: db::Pool) -> Self {
++        Self { pool }
++    }
++
++    pub async fn get_receipt(
++        &self,
++        repo: &str,
++        proposal: &str,
++        include_evidence: bool,
++    ) -> Result<Option<PromotionReceipt>, Error> {
++        let mut tx = self.pool.begin().await?;
++        #[cfg(feature = "db-postgres")]
++        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
++            .execute(&mut *tx)
++            .await?;
++        let ctx = sqlx::query_as::<_, Context>(
++            "SELECT p.status, p.conflict_set_id, r.head_id, r.head_sequence
++             FROM aether_proposals p JOIN aether_repositories r ON p.repo_id = r.id
++             WHERE r.id = $1 AND p.id = $2",
++        )
++        .bind(repo)
++        .bind(proposal)
++        .fetch_optional(&mut *tx)
++        .await?;
++        let Some(ctx) = ctx else {
++            tx.rollback().await?;
++            return Ok(None);
++        };
++        let rows = sqlx::query_as::<_, ReceiptPromotionRow>(
++            "SELECT id, to_head_id, to_head_sequence, included_proposals, excluded_proposals
++             FROM aether_promotions WHERE repo_id = $1
++             ORDER BY to_head_sequence, created_at, id",
++        )
++        .bind(repo)
++        .fetch_all(&mut *tx)
++        .await?;
++        let (history, incomplete_history) = decode_history(rows);
++        let gate_data = gate_evidence(&mut tx, repo, proposal, include_evidence).await?;
++        let (signals, winner, conflicts) =
++            load_signals(&mut tx, repo, proposal, &ctx, include_evidence).await?;
++        let decision = core::build_receipt_from_evidence(
++            &history,
++            &gate_data.gates,
++            &gate_data.attempts,
++            proposal.as_bytes(),
++            map_proposal_status(&ctx.status),
++            signals,
++            (ctx.head_id.as_deref().map(str::as_bytes), ctx.head_sequence),
++        );
++        let revision = match decision.revision {
++            Some(rev) => Some(ReachedRevision {
++                promotion_id: rev.promotion.id.clone(),
++                head_id: String::from_utf8(rev.promotion.to_head_id.clone())
++                    .map_err(|e| Error::Decode(Box::new(e)))?,
++                head_sequence: rev.promotion.to_head_sequence,
++                is_current_head: rev.is_current_head,
++            }),
++            None => None,
++        };
++        let evidence = if include_evidence {
++            Some(
++                full_evidence(
++                    &mut tx, repo, proposal, &history, &gate_data, &ctx, conflicts,
++                )
++                .await?,
++            )
++        } else {
++            None
++        };
++        tx.rollback().await?;
++        Ok(Some(PromotionReceipt {
++            repo_id: repo.to_owned(),
++            proposal_id: proposal.to_owned(),
++            proposal_status: ctx.status,
++            made_it_in: decision.made_it_in,
++            outcome: map_outcome(decision.outcome),
++            incomplete_history,
++            revision,
++            reason: decision.reason.map(|reason| describe(reason, winner)),
++            evidence_url: format!(
++                "/v1/repos/{}/proposals/{}/receipt/evidence",
++                path_segment(repo),
++                path_segment(proposal)
++            ),
++            evidence,
++        }))
++    }
++}
+diff --git a/aether-rs/crates/services/src/receipt_verus.rs b/aether-rs/crates/services/src/receipt_verus.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a49c18b603597c2342461619f1db6508c45c3a1
+--- /dev/null
++++ b/aether-rs/crates/services/src/receipt_verus.rs
+@@ -0,0 +1,4 @@
++//! Standalone library entry for Verus. Cargo imports the same module directly.
++//! The verifier needs expression attributes for Rust while-loop contracts.
++#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
++pub mod receipt_core;
+diff --git a/aether-rs/crates/services/tests/receipt.rs b/aether-rs/crates/services/tests/receipt.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..921c6ee73fa84b3555911271903f6992c7fab688
+--- /dev/null
++++ b/aether-rs/crates/services/tests/receipt.rs
+@@ -0,0 +1,355 @@
++use services::receipt_core::{
++    build_receipt_from_evidence, decide, Gate, GateStatus, Outcome, Promotion, Reason, Rejection,
++    Signals, Status,
++};
++
++#[test]
++fn receipt_inclusion_takes_precedence() {
++    assert_eq!(decide(true, true), Outcome::Promoted);
++    assert_eq!(decide(false, true), Outcome::InProgress);
++    assert_eq!(decide(false, false), Outcome::NotPromoted);
++}
++
++#[test]
++fn receipt_exhaustive_decision_invariants() {
++    let statuses = [
++        Status::Ingested,
++        Status::Pending,
++        Status::Evaluating,
++        Status::Promoted,
++        Status::Rejected,
++        Status::Quarantined,
++        Status::Superseded,
++    ];
++    let mut checked = 0;
++    for status in statuses {
++        for mask in 0..64 {
++            for rejection in [Rejection::Unspecified, Rejection::Apply, Rejection::Gate] {
++                let rows: Vec<_> = (0..3)
++                    .map(|i| Promotion {
++                        id: format!("promotion_{i}"),
++                        to_head_id: format!("head_{i}").into_bytes(),
++                        to_head_sequence: i,
++                        included: if mask & (1 << i) != 0 {
++                            vec![b"p".to_vec()]
++                        } else {
++                            vec![b"p2".to_vec()]
++                        },
++                        excluded: if mask & 8 != 0 {
++                            vec![b"p".to_vec()]
++                        } else {
++                            vec![]
++                        },
++                    })
++                    .collect();
++                let gates = [Gate {
++                    assigned_to: None,
++                    in_snapshot: mask & 16 != 0,
++                    status: GateStatus::Error,
++                }];
++                let signals = Signals {
++                    rejection,
++                    conflict: mask & 32 != 0,
++                };
++                let d = build_receipt_from_evidence(
++                    &rows,
++                    &gates,
++                    &[],
++                    b"p",
++                    status,
++                    signals,
++                    (Some(b"head_1"), 1),
++                );
++                let archived = [services::receipt_core::Attempt {
++                    members: vec![b"p".to_vec()],
++                    assigned_to: Some(b"p".to_vec()),
++                    statuses: vec![GateStatus::Pass, GateStatus::Error],
++                }];
++                let with_archive = build_receipt_from_evidence(
++                    &rows,
++                    &gates,
++                    &archived,
++                    b"p",
++                    status,
++                    signals,
++                    (Some(b"head_1"), 1),
++                );
++                assert_eq!(with_archive.outcome, d.outcome);
++                assert_eq!(with_archive.made_it_in, d.made_it_in);
++                let landing_fields = |d: &services::receipt_core::Decision<'_>| {
++                    d.revision
++                        .as_ref()
++                        .map(|r| (r.promotion.id.clone(), r.is_current_head))
++                };
++                assert_eq!(landing_fields(&d), landing_fields(&with_archive));
++                if !d.made_it_in
++                    && (matches!(
++                        status,
++                        Status::Ingested | Status::Pending | Status::Evaluating
++                    ) || (status == Status::Rejected && rejection != Rejection::Apply))
++                {
++                    assert_eq!(with_archive.reason, Some(Reason::GateFailed));
++                }
++                let landing = rows.iter().find(|p| p.included.iter().any(|id| id == b"p"));
++                assert_eq!(d.made_it_in, landing.is_some());
++                assert_eq!(d.made_it_in, d.outcome == Outcome::Promoted);
++                assert_eq!(d.made_it_in, d.revision.is_some());
++                assert_ne!(d.made_it_in, d.reason.is_some());
++                if let Some(expected) = landing {
++                    let rev = d.revision.unwrap();
++                    assert!(std::ptr::eq(rev.promotion, expected));
++                    assert_eq!(rev.is_current_head, expected.to_head_sequence == 1);
++                } else {
++                    let active = matches!(
++                        status,
++                        Status::Ingested | Status::Pending | Status::Evaluating
++                    );
++                    assert_eq!(d.outcome == Outcome::InProgress, active);
++                    assert_eq!(
++                        d.reason == Some(Reason::MissingPromotionRecord),
++                        status == Status::Promoted
++                    );
++                    assert_eq!(
++                        d.reason == Some(Reason::SupersededByConflict),
++                        status == Status::Superseded && signals.conflict
++                    );
++                    assert_eq!(
++                        d.reason == Some(Reason::ApplyFailed),
++                        status == Status::Rejected && rejection == Rejection::Apply
++                    );
++                }
++                checked += 1;
++            }
++        }
++    }
++    assert_eq!(checked, 1344);
++}
++
++#[test]
++fn receipt_failed_attempt_requires_actual_membership_and_a_failure() {
++    use services::receipt_core::{attempt_failed_for, Attempt};
++    let mut attempt = Attempt {
++        members: vec![b"p".to_vec(), b"peer".to_vec()],
++        assigned_to: None,
++        statuses: vec![],
++    };
++    assert!(!attempt_failed_for(&attempt, b"p"));
++    attempt.statuses = vec![
++        GateStatus::Pass,
++        GateStatus::Skip,
++        GateStatus::Running,
++        GateStatus::Pending,
++    ];
++    assert!(!attempt_failed_for(&attempt, b"p"));
++    attempt.statuses.push(GateStatus::Error);
++    assert!(attempt_failed_for(&attempt, b"peer"));
++    assert!(!attempt_failed_for(&attempt, b"pe"));
++    attempt.assigned_to = Some(b"peer".to_vec());
++    assert!(!attempt_failed_for(&attempt, b"p"));
++    assert!(attempt_failed_for(&attempt, b"peer"));
++    attempt.assigned_to = Some(b"outsider".to_vec());
++    assert!(!attempt_failed_for(&attempt, b"outsider"));
++}
++
++#[cfg(feature = "db-sqlite")]
++mod sqlite {
++    use models::receipt::{PromotionReceipt, ReceiptOutcome, ReceiptReasonCode};
++    use services::receipt_service::ReceiptService;
++    use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
++
++    async fn database() -> SqlitePool {
++        let pool = SqlitePoolOptions::new()
++            .max_connections(1)
++            .connect("sqlite::memory:")
++            .await
++            .unwrap();
++        sqlx::migrate!("../server/migrations")
++            .run(&pool)
++            .await
++            .unwrap();
++        sqlx::query(
++            "INSERT INTO aether_repositories (id,name,head_id,head_sequence)
++            VALUES ('r','main','head_9',9), ('s','other',NULL,0)",
++        )
++        .execute(&pool)
++        .await
++        .unwrap();
++        pool
++    }
++
++    async fn proposal(pool: &SqlitePool, id: &str, status: &str) {
++        sqlx::query(
++            "INSERT INTO aether_proposals
++            (id,repo_id,agent_id,source,change_content,status)
++            VALUES (?,'r','agent','manual','original diff',?)",
++        )
++        .bind(id)
++        .bind(status)
++        .execute(pool)
++        .await
++        .unwrap();
++    }
++
++    async fn both(pool: &SqlitePool, id: &str) -> PromotionReceipt {
++        let service = ReceiptService::new(pool.clone());
++        let short = service.get_receipt("r", id, false).await.unwrap().unwrap();
++        let full = service.get_receipt("r", id, true).await.unwrap().unwrap();
++        let mut projected = serde_json::to_value(&full).unwrap();
++        assert!(projected
++            .as_object_mut()
++            .unwrap()
++            .remove("evidence")
++            .is_some());
++        assert_eq!(serde_json::to_value(&short).unwrap(), projected);
++        assert!(short.evidence.is_none());
++        assert_eq!(
++            full.evidence.as_ref().unwrap().proposal.change_content,
++            "original diff"
++        );
++        full
++    }
++
++    #[tokio::test]
++    async fn receipt_stale_status_old_history_and_exact_ids() {
++        let pool = database().await;
++        proposal(&pool, "p", "PENDING").await;
++        proposal(&pool, "absent", "PROMOTED").await;
++        let payload = format!("  {{\"log\":\"{}\"}}  ", "x".repeat(131072));
++        sqlx::query(r#"INSERT INTO aether_promotions
++            (id,repo_id,to_head_id,to_head_sequence,included_proposals,excluded_proposals,evidence,created_at)
++            VALUES ('other','s','foreign',0,'["p","absent"]','[]','{}','2026-01-01 00:00:00'),
++                   ('near','r','wrong',1,'["pp","p2","absent2"]','[]','{}','2026-01-01 00:00:00'),
++                   ('bad','r','invalid',2,'["absent",false]','[]','{}','2026-01-01 00:00:00'),
++                   ('late','r','head_9',9,'["p"]','[]','{}','2026-02-01 00:00:00'),
++                   ('early','r','head_3',3,'["\u0070"]','[]',?,'2026-01-01 00:00:00')"#)
++            .bind(&payload).execute(&pool).await.unwrap();
++        // More exclusions than the promotion listing limit or a single ID batch.
++        sqlx::query(r#"WITH RECURSIVE seq(i) AS (SELECT 10 UNION ALL SELECT i+1 FROM seq WHERE i<510)
++            INSERT INTO aether_promotions (id,repo_id,to_head_id,to_head_sequence,included_proposals,excluded_proposals)
++            SELECT 'id'||i,'r','head_'||i,i,'[]','["p"]' FROM seq"#)
++            .execute(&pool).await.unwrap();
++        sqlx::query("PRAGMA query_only = ON")
++            .execute(&pool)
++            .await
++            .unwrap();
++        let service = ReceiptService::new(pool.clone());
++        assert!(service.get_receipt("s", "p", true).await.unwrap().is_none());
++        let mut receipt = both(&pool, "p").await;
++        assert!(receipt.incomplete_history);
++        assert!(receipt.made_it_in);
++        let rev = receipt.revision.as_ref().unwrap();
++        assert_eq!(rev.promotion_id, "early");
++        assert_eq!(rev.head_id, "head_3");
++        assert_eq!(rev.head_sequence, 3);
++        assert!(!rev.is_current_head);
++        let full_size = serde_json::to_vec(&receipt).unwrap().len();
++        let ev = receipt.evidence.take().unwrap();
++        assert_eq!(ev.related_promotions.len(), 503);
++        assert_eq!(ev.related_promotions[0].evidence, payload);
++        let short_size = serde_json::to_vec(&receipt).unwrap().len();
++        println!("Old-history JSON bytes, short {short_size}, inline {full_size}");
++        assert!(short_size < 512);
++        let orphan = both(&pool, "absent").await;
++        assert!(!orphan.made_it_in);
++        assert!(orphan.revision.is_none());
++        assert_eq!(
++            orphan.reason.unwrap().code,
++            ReceiptReasonCode::MissingPromotionRecord
++        );
++    }
++
++    #[tokio::test]
++    async fn receipt_batch_gate_scope_and_unmodified_logs() {
++        let pool = database().await;
++        proposal(&pool, "p", "PENDING").await;
++        proposal(&pool, "p2", "EVALUATING").await;
++        sqlx::query(
++            r#"INSERT INTO aether_snapshots
++            (id,repo_id,head_sequence,included_proposals,content_hash)
++            VALUES ('batch','r',1,'["p","peer"]','h'),('other','r',2,'["p2"]','h2')"#,
++        )
++        .execute(&pool)
++        .await
++        .unwrap();
++        let logs = "raw stdout\n".repeat(10000);
++        sqlx::query(
++            "INSERT INTO aether_gate_results
++            (id,repo_id,snapshot_id,proposal_id,gate_name,status,stdout,stderr)
++            VALUES ('a','r','batch',NULL,'lint','ERROR',?,'raw stderr'),
++                   ('b','r','batch','p','test','PASS','',''),
++                   ('c','r','batch','peer','build','FAIL','peer-only',''),
++                   ('d','r','other',NULL,'style','PASS','',''),
++                   ('e','s','batch','p','cross','FAIL','wrong repo','')",
++        )
++        .bind(&logs)
++        .execute(&pool)
++        .await
++        .unwrap();
++        let mut p = both(&pool, "p").await;
++        assert_eq!(p.outcome, ReceiptOutcome::InProgress);
++        assert_eq!(
++            p.reason.as_ref().unwrap().code,
++            ReceiptReasonCode::GateFailed
++        );
++        let full_size = serde_json::to_vec(&p).unwrap().len();
++        let ev = p.evidence.take().unwrap();
++        assert_eq!(ev.gate_results.len(), 2);
++        assert_eq!(ev.gate_results[0].stdout.as_ref().unwrap(), &logs);
++        assert_eq!(ev.gate_results[0].stderr.as_deref(), Some("raw stderr"));
++        assert_eq!(ev.snapshots.len(), 1);
++        assert!(ev.related_promotions.is_empty());
++        let short_size = serde_json::to_vec(&p).unwrap().len();
++        println!("Batch-gate JSON bytes, short {short_size}, inline {full_size}");
++        assert!(short_size < 512);
++        let p2 = both(&pool, "p2").await;
++        assert_eq!(
++            p2.reason.unwrap().code,
++            ReceiptReasonCode::AwaitingPromotion
++        );
++        assert_eq!(p2.evidence.unwrap().gate_results.len(), 1);
++    }
++
++    #[tokio::test]
++    async fn receipt_status_and_specific_event_reasons() {
++        use ReceiptReasonCode::*;
++        let pool = database().await;
++        let cases = [
++            ("wait", "INGESTED", AwaitingPromotion),
++            ("stale", "SUPERSEDED", Superseded),
++            ("overlap", "SUPERSEDED", SupersededByConflict),
++            ("quarantine", "QUARANTINED", Quarantined),
++            ("rejected", "REJECTED", Rejected),
++            ("gate", "REJECTED", GateFailed),
++            ("apply", "REJECTED", ApplyFailed),
++            ("excluded", "EVALUATING", ExcludedFromPromotion),
++        ];
++        for (id, status, _) in cases {
++            proposal(&pool, id, status).await;
++        }
++        sqlx::query(
++            r#"INSERT INTO aether_promotions
++            (id,repo_id,to_head_id,to_head_sequence,included_proposals,excluded_proposals)
++            VALUES ('e','r','head',1,'[]','["excluded"]')"#,
++        )
++        .execute(&pool)
++        .await
++        .unwrap();
++        sqlx::query("INSERT INTO aether_system_metric_events
++            (id,repo_id,proposal_id,event_type,event_reason)
++            VALUES ('a','r','overlap','STATUS_SUPERSEDED','spatial_batching_exclusion'),
++                   ('b','r','apply','status_rejected','sequential_degradation_apply_failed: internal details'),
++                   ('c','r','gate','STATUS_REJECTED','sequential_degradation_gate_failed'),
++                   ('d','r','rejected','STATUS_REJECTED','the gate did not fail'),
++                   ('e','r','stale','STATUS_SUPERSEDED','Superseded by stale'),
++                   ('f','s','rejected','STATUS_REJECTED','sequential_degradation_gate_failed')")
++            .execute(&pool).await.unwrap();
++        for (id, _, expected) in cases {
++            let receipt = both(&pool, id).await;
++            let reason = receipt.reason.unwrap();
++            assert_eq!(reason.code, expected);
++            assert!(!reason.summary.contains("internal details"));
++            assert!(reason.superseded_by.is_none());
++            assert!(receipt.revision.is_none());
++        }
++    }
++}

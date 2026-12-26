@@ -19,7 +19,7 @@ PROOFS = {
     "codex-verified": "aether-rs/crates/services/src/promotion_receipt_verus.rs",
     "google-verified": "aether-rs/crates/services/verus/receipt_verify.rs",
 }
-CASES = ("baseline", *ARMS, "reviewed", "resolved")
+CASES = ("baseline", *ARMS, "reviewed", "resolved", "review-repair", "formal-repair")
 
 
 def apply(tree: Path, patch: Path) -> None:
@@ -76,7 +76,13 @@ def build(name, files, opt):
         CARGO_INCREMENTAL="0",
         CARGO_TARGET_DIR=str(home / "target"),
     )
-    for key in ("DATABASE_URL", "AETHER_DB_PATH", "AETHER_API_TOKEN", "AETHER_SERVER_URL"):
+    # Some product tests write disposable snapshots relative to HOME.
+    # Isolate that state but keep the caller's dependency and compiler caches.
+    (home / "runtime").mkdir()
+    env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
+    env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+    env["HOME"] = str(home / "runtime")
+    for key in ("AETHER_HOME", "DATABASE_URL", "AETHER_DB_PATH", "AETHER_API_TOKEN", "AETHER_SERVER_URL"):
         env.pop(key, None)
     if opt.offline:
         env["CARGO_NET_OFFLINE"] = "true"

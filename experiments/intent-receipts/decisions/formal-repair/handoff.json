@@ -1,0 +1,69 @@
+{
+  "paths": [
+    "AGENTS.md",
+    "SPEC.md",
+    "aether-rs/Cargo.lock",
+    "aether-rs/crates/cli/src/main.rs",
+    "aether-rs/crates/models/src/lib.rs",
+    "aether-rs/crates/models/src/receipt.rs",
+    "aether-rs/crates/server/Cargo.toml",
+    "aether-rs/crates/server/migrations/20261226000000_receipt_gate_attempts.sql",
+    "aether-rs/crates/server/migrations_pg/20261226000000_receipt_gate_attempts.sql",
+    "aether-rs/crates/server/src/crdt_promotion.rs",
+    "aether-rs/crates/server/src/db_postgres.rs",
+    "aether-rs/crates/server/src/main.rs",
+    "aether-rs/crates/server/src/receipt_http_tests.rs",
+    "aether-rs/crates/server/src/receipts.rs",
+    "aether-rs/crates/services/Cargo.toml",
+    "aether-rs/crates/services/src/lib.rs",
+    "aether-rs/crates/services/src/promotion_orchestrator.rs",
+    "aether-rs/crates/services/src/receipt_attempts.rs",
+    "aether-rs/crates/services/src/receipt_core.rs",
+    "aether-rs/crates/services/src/receipt_service.rs",
+    "aether-rs/crates/services/src/receipt_verus.rs",
+    "aether-rs/crates/services/tests/receipt.rs"
+  ],
+  "entry": "aether-rs/crates/services/src/receipt_verus.rs",
+  "required": [
+    "candidate::receipt_core::contains_id",
+    "candidate::receipt_core::same_id",
+    "candidate::receipt_core::scan_history",
+    "candidate::receipt_core::decide",
+    "candidate::receipt_core::is_in_progress_status",
+    "candidate::receipt_core::gate_applies",
+    "candidate::receipt_core::has_failed_gate",
+    "candidate::receipt_core::explain",
+    "candidate::receipt_core::is_current_head",
+    "candidate::receipt_core::attempts_preserve_selection",
+    "candidate::receipt_core::contains_failure",
+    "candidate::receipt_core::attempt_failed_for",
+    "candidate::receipt_core::has_failed_attempt",
+    "candidate::receipt_core::head_flags",
+    "candidate::receipt_core::build_receipt_from_evidence"
+  ],
+  "commands": [
+    [
+      "cargo",
+      "test",
+      "--manifest-path",
+      "aether-rs/Cargo.toml",
+      "--offline",
+      "--locked",
+      "--workspace"
+    ],
+    [
+      "cargo",
+      "check",
+      "--manifest-path",
+      "aether-rs/Cargo.toml",
+      "--offline",
+      "--locked",
+      "-p",
+      "server",
+      "--no-default-features",
+      "--features",
+      "db-postgres",
+      "--tests"
+    ]
+  ]
+}

@@ -10,11 +10,11 @@ import subprocess as sp
 from rebuild import KIT, REPO, checkout, digest, initial_files, manifest
 
 
-def materialize(run: Path, out: Path) -> None:
+def materialize(run: Path, out: Path, arm="resolved") -> None:
     base = initial_files()
     if manifest(base) != json.loads((KIT / "protocol/inputs.json").read_bytes()):
         raise ValueError("unexpected baseline")
-    expected = json.loads((KIT / "decisions/resolved/changes.json").read_bytes())
+    expected = json.loads((KIT / "decisions" / arm / "changes.json").read_bytes())
     policy = json.loads((run / "plan.json").read_bytes())
     if policy["candidate"] != expected:
         raise ValueError("unexpected candidate")
@@ -36,6 +36,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run", required=True, type=Path, help="Auditable promotion run directory")
     parser.add_argument("--out", required=True, type=Path, help="New directory outside the clone")
+    parser.add_argument("--arm", choices=("resolved", "formal-repair"), default="resolved")
     parser.add_argument("--source-only", action="store_true")
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
@@ -43,7 +44,7 @@ def main():
     if out.is_relative_to(REPO) or out.exists():
         parser.error("Use a fresh directory outside the checkout")
     os.umask(0o077)
-    materialize(run, out)
+    materialize(run, out, args.arm)
     if args.source_only:
         return
     target = Path(os.environ.get("CARGO_TARGET_DIR", out / "target")).resolve()

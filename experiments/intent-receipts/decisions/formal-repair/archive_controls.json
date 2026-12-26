@@ -1,0 +1,49 @@
+[
+  {
+    "change": "unchanged",
+    "exit": 0,
+    "failed_tests": []
+  },
+  {
+    "change": "drop initial attempt",
+    "exit": 101,
+    "failed_tests": [
+      "pending_failure_survives_reopen_and_successful_retry",
+      "mixed_fallback_preserves_winner_even_if_archive_rolls_back"
+    ]
+  },
+  {
+    "change": "drop fallback attempt",
+    "exit": 101,
+    "failed_tests": [
+      "pending_failure_survives_reopen_and_successful_retry",
+      "mixed_fallback_preserves_winner_even_if_archive_rolls_back"
+    ]
+  },
+  {
+    "change": "include prefiltered proposal",
+    "exit": 101,
+    "failed_tests": [
+      "mixed_fallback_preserves_winner_even_if_archive_rolls_back"
+    ]
+  },
+  {
+    "change": "truncate diagnostic",
+    "exit": 101,
+    "failed_tests": [
+      "pending_failure_survives_reopen_and_successful_retry"
+    ]
+  },
+  {
+    "change": "fail the request on archive error",
+    "exit": 101,
+    "failed_tests": [
+      "mixed_fallback_preserves_winner_even_if_archive_rolls_back"
+    ]
+  },
+  {
+    "change": "restored",
+    "exit": 0,
+    "failed_tests": []
+  }
+]

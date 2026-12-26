@@ -1,0 +1,137 @@
+[
+  {
+    "change": "unchanged",
+    "before": "",
+    "after": "",
+    "exit": 0,
+    "verified": 27,
+    "errors": 0,
+    "diagnostic": ""
+  },
+  {
+    "change": "match prefixes",
+    "before": "if a.len() != b.len()",
+    "after": "if a.len() > b.len()",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: invariant not satisfied before loop"
+  },
+  {
+    "change": "prefer last inclusion",
+    "before": "if landing.is_none() && contains_id",
+    "after": "if contains_id",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: invariant not satisfied at end of loop body"
+  },
+  {
+    "change": "ignore inclusion if active",
+    "before": "if included_in_promotion {",
+    "after": "if included_in_promotion && !is_pending_status {",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  },
+  {
+    "change": "choose first history row",
+    "before": "let promotion = &rows[i]",
+    "after": "let promotion = &rows[0]",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  },
+  {
+    "change": "ignore current sequence",
+    "before": "same_id(id, &promotion.to_head_id) && sequence == promotion.to_head_sequence",
+    "after": "same_id(id, &promotion.to_head_id)",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  },
+  {
+    "change": "claim every batch",
+    "before": "None => gate.in_snapshot,",
+    "after": "None => true,",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  },
+  {
+    "change": "forget gate errors",
+    "before": "matches!(gate.status, GateStatus::Fail | GateStatus::Error)",
+    "after": "matches!(gate.status, GateStatus::Fail)",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: invariant not satisfied at end of loop body"
+  },
+  {
+    "change": "mask a failure",
+    "before": "_ if gate => Reason::GateFailed",
+    "after": "_ if gate => Reason::AwaitingPromotion",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  },
+  {
+    "change": "ignore archived errors",
+    "before": "matches!(statuses[i], GateStatus::Fail | GateStatus::Error)",
+    "after": "matches!(statuses[i], GateStatus::Fail)",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: invariant not satisfied at end of loop body"
+  },
+  {
+    "change": "accept nonmembers",
+    "before": "if !contains_id(&attempt.members, target)",
+    "after": "if false",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  },
+  {
+    "change": "ignore direct assignment",
+    "before": "if !same_id(id, target)",
+    "after": "if false",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  },
+  {
+    "change": "drop discarded gate failures",
+    "before": "has_failed_gate(gates, target) || has_failed_attempt(attempts, target)",
+    "after": "has_failed_gate(gates, target)",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  },
+  {
+    "change": "trust stale canonical bit",
+    "before": "(current, recorded)",
+    "after": "(recorded, recorded)",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  },
+  {
+    "change": "overwrite raw canonical bit",
+    "before": "(current, recorded)",
+    "after": "(current, current)",
+    "exit": 1,
+    "verified": 26,
+    "errors": 1,
+    "diagnostic": "error: postcondition not satisfied"
+  }
+]
