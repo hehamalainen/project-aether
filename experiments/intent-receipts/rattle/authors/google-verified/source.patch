@@ -1,0 +1,3686 @@
+diff --git a/aether-rs/crates/cli/src/main.rs b/aether-rs/crates/cli/src/main.rs
+index d815635836ca05d9fbf0bfe5594cd2cf5a5ba0b5..d2070ac9dc9ca4d319bc44cca58c0f9b6d98781a 100644
+--- a/aether-rs/crates/cli/src/main.rs
++++ b/aether-rs/crates/cli/src/main.rs
+@@ -74,6 +74,19 @@ enum Commands {
+         #[arg(short, long)]
+         proposal_id: String,
+     },
++    /// Ask Aether for a short promotion receipt for a proposal
++    Receipt {
++        #[arg(short, long)]
++        repo: String,
++        #[arg(short, long)]
++        proposal_id: String,
++        /// Include the full underlying evidence bundle
++        #[arg(long, default_value_t = false)]
++        full_evidence: bool,
++        /// Output raw JSON instead of the concise formatted summary
++        #[arg(long, default_value_t = false)]
++        json: bool,
++    },
+     /// Run continuous high-agent flow simulation + SLO checks
+     SwarmHarness {
+         #[arg(short, long, default_value = "10")]
+@@ -204,6 +217,33 @@ async fn main() -> Result<()> {
+                 proposal_id, repo
+             );
+         }
++        Commands::Receipt {
++            repo,
++            proposal_id,
++            full_evidence,
++            json,
++        } => {
++            let url = build_receipt_url(&base_url, repo, proposal_id, *full_evidence);
++            let mut req = client.get(&url);
++            if let Ok(token) = std::env::var("AETHER_API_TOKEN") {
++                let trimmed = token.trim();
++                if !trimmed.is_empty() {
++                    req = req.bearer_auth(trimmed);
++                }
++            }
++            let res = req.send().await?;
++            let status = res.status();
++            let body = res.text().await?;
++            if !status.is_success() {
++                anyhow::bail!("Receipt request failed ({}): {}", status, body);
++            }
++            if *json {
++                println!("{}", body);
++            } else {
++                let parsed: serde_json::Value = serde_json::from_str(&body)?;
++                println!("{}", format_receipt_text(&parsed, *full_evidence));
++            }
++        }
+         Commands::SwarmHarness { agents } => {
+             println!("Starting Swarm Harness with {} concurrent agents", agents);
+             println!("(This will simulate massive parallel pushes to stress-test the CRDT engine)");
+@@ -212,3 +252,126 @@ async fn main() -> Result<()> {
+ 
+     Ok(())
+ }
++
++fn build_receipt_url(base_url: &str, repo: &str, proposal_id: &str, full_evidence: bool) -> String {
++    let trimmed = base_url.trim_end_matches('/');
++    if full_evidence {
++        format!(
++            "{}/repos/{}/proposals/{}/receipt?include_evidence=true",
++            trimmed, repo, proposal_id
++        )
++    } else {
++        format!(
++            "{}/repos/{}/proposals/{}/receipt",
++            trimmed, repo, proposal_id
++        )
++    }
++}
++
++fn format_receipt_text(receipt: &serde_json::Value, show_full_evidence: bool) -> String {
++    let mut lines = Vec::new();
++    let proposal_id = receipt["proposal_id"].as_str().unwrap_or("unknown");
++    let repo_id = receipt["repo_id"].as_str().unwrap_or("unknown");
++    let made_it_in = receipt["made_it_in"].as_bool().unwrap_or(false);
++    let verdict = receipt["verdict"].as_str().unwrap_or("unknown");
++    let reason = receipt["reason_code"].as_str().unwrap_or("unknown");
++    let summary = receipt["summary"].as_str().unwrap_or("");
++
++    lines.push(format!("Proposal:    {} (repo {})", proposal_id, repo_id));
++    lines.push(format!(
++        "Made it in:  {} ({})",
++        if made_it_in { "yes" } else { "no" },
++        verdict
++    ));
++
++    if let Some(rev) = receipt.get("revision").and_then(|v| v.as_object()) {
++        let seq = rev
++            .get("head_sequence")
++            .and_then(|v| v.as_i64())
++            .unwrap_or(0);
++        let head_id = rev.get("head_id").and_then(|v| v.as_str()).unwrap_or("");
++        let prom_id = rev
++            .get("promotion_id")
++            .and_then(|v| v.as_str())
++            .unwrap_or("");
++        let is_canon = rev
++            .get("is_canonical_head")
++            .and_then(|v| v.as_bool())
++            .unwrap_or(false);
++        lines.push(format!(
++            "Revision:    #{} (head {}, promotion {}, canonical={})",
++            seq, head_id, prom_id, is_canon
++        ));
++    }
++
++    lines.push(format!("Reason:      {}", reason));
++    if !summary.is_empty() {
++        lines.push(format!("Summary:     {}", summary));
++    }
++    if let Some(url) = receipt["full_evidence_url"].as_str() {
++        lines.push(format!("Evidence:    {}", url));
++    }
++    if show_full_evidence {
++        if let Some(ev) = receipt.get("full_evidence") {
++            if let Ok(pretty) = serde_json::to_string_pretty(ev) {
++                lines.push("Full Evidence:".to_string());
++                lines.push(pretty);
++            }
++        }
++    }
++    lines.join("\n")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn test_build_receipt_url() {
++        assert_eq!(
++            build_receipt_url("http://localhost:8100/v1/", "repo_1", "prop_1", false),
++            "http://localhost:8100/v1/repos/repo_1/proposals/prop_1/receipt"
++        );
++        assert_eq!(
++            build_receipt_url("http://localhost:8100/v1", "repo_1", "prop_1", true),
++            "http://localhost:8100/v1/repos/repo_1/proposals/prop_1/receipt?include_evidence=true"
++        );
++    }
++
++    #[test]
++    fn test_format_receipt_text_promoted_and_rejected() {
++        let promoted = json!({
++            "repo_id": "repo_1",
++            "proposal_id": "prop_1",
++            "made_it_in": true,
++            "verdict": "promoted",
++            "reason_code": "promoted_to_canonical",
++            "summary": "Promoted: change reached current canonical revision 3.",
++            "revision": {
++                "head_sequence": 3,
++                "head_id": "head_3",
++                "promotion_id": "prom_3",
++                "is_canonical_head": true
++            },
++            "full_evidence_url": "/v1/repos/repo_1/proposals/prop_1/receipt/evidence"
++        });
++        let out = format_receipt_text(&promoted, false);
++        assert!(out.contains("Made it in:  yes (promoted)"));
++        assert!(out.contains("Revision:    #3 (head head_3, promotion prom_3, canonical=true)"));
++        assert!(out.contains("Evidence:    /v1/repos/repo_1/proposals/prop_1/receipt/evidence"));
++
++        let rejected = json!({
++            "repo_id": "repo_1",
++            "proposal_id": "prop_2",
++            "made_it_in": false,
++            "verdict": "not_promoted",
++            "reason_code": "required_gate_failed",
++            "summary": "Not promoted: required verification gate(s) failed (unit_tests).",
++            "full_evidence_url": "/v1/repos/repo_1/proposals/prop_2/receipt/evidence"
++        });
++        let out_rej = format_receipt_text(&rejected, false);
++        assert!(out_rej.contains("Made it in:  no (not_promoted)"));
++        assert!(!out_rej.contains("Revision:"));
++        assert!(out_rej.contains("Reason:      required_gate_failed"));
++    }
++}
+diff --git a/aether-rs/crates/models/src/entities.rs b/aether-rs/crates/models/src/entities.rs
+index 234b912f4f99731556cc537461188688ffc4b27c..3664276bef4c23ade9484e4e60e953c9901d3776 100644
+--- a/aether-rs/crates/models/src/entities.rs
++++ b/aether-rs/crates/models/src/entities.rs
+@@ -437,3 +437,136 @@ pub struct CommitPromotionRequest {
+     pub operation_node: Option<OperationNodeData>,
+     pub conflict_resolutions: Vec<ConflictResolutionData>,
+ }
++
++// ============================================================================
++// Promotion Receipt Models (Read-Only Query Surface)
++// ============================================================================
++
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum ReceiptVerdict {
++    Promoted,
++    NotPromoted,
++    InProgress,
++    Indeterminate,
++}
++
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum ReceiptReason {
++    PromotedToCanonical,
++    PromotedEarlierRevision,
++    RequiredGateFailed,
++    RequiredGateErrored,
++    RequiredGateMissing,
++    ApplyFailed,
++    SupersededByConflictWinner,
++    SupersededBySpatialOverlap,
++    SupersededOther,
++    Quarantined,
++    ExcludedFromPromotion,
++    RejectedOther,
++    PendingEvaluation,
++    PendingStaleBase,
++    Evaluating,
++    Ingested,
++    MissingPromotionRecord,
++}
++
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum ReceiptConflictState {
++    None,
++    Pending,
++    WonBySelf,
++    WonByOther,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
++pub struct MetricEventRecord {
++    pub id: String,
++    pub repo_id: Option<String>,
++    pub proposal_id: Option<String>,
++    pub event_type: String,
++    pub event_reason: Option<String>,
++    pub path: Option<String>,
++    pub created_at: DateTime<Utc>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct ReceiptDecisionInput {
++    pub proposal_status: String,
++    pub included_sequences: Vec<u64>,
++    pub reached_head_is_canonical: bool,
++    pub repo_head_sequence: u64,
++    pub base_head_sequence: u64,
++    pub configured_required_gates: usize,
++    pub gate_codes: Vec<u8>,
++    pub event_codes: Vec<u8>,
++    pub conflict_state: ReceiptConflictState,
++    pub excluded_from_promotion: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct ReceiptRevision {
++    pub head_sequence: i64,
++    pub head_id: String,
++    pub snapshot_id: String,
++    pub content_hash: String,
++    pub promotion_id: String,
++    pub is_canonical_head: bool,
++    pub promoted_at: Option<DateTime<Utc>>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct ReceiptEvidenceSummary {
++    pub promotion_count: usize,
++    pub excluded_promotion_count: usize,
++    pub gate_count: usize,
++    pub gates_passed: usize,
++    pub required_gates_configured: usize,
++    pub required_gates_passed: usize,
++    pub required_gates_failed: usize,
++    pub required_gates_errored: usize,
++    pub event_count: usize,
++    pub terminal_event_count: usize,
++    pub has_conflict_set: bool,
++    pub semantic_fallback: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct PromotionReceiptEvidence {
++    pub proposal: Proposal,
++    pub repository_head_id: Option<String>,
++    pub repository_head_sequence: i64,
++    pub configured_gates: Vec<GateConfig>,
++    pub matching_promotions: Vec<Promotion>,
++    pub excluding_promotions: Vec<Promotion>,
++    pub reached_head: Option<AetherHead>,
++    pub reached_snapshot: Option<Snapshot>,
++    pub operation_graph_nodes: Vec<OperationGraphNode>,
++    pub gate_results: Vec<GateResult>,
++    pub metric_events: Vec<MetricEventRecord>,
++    pub conflict_set: Option<ConflictSet>,
++    pub decision_input: ReceiptDecisionInput,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct PromotionReceiptResponse {
++    pub repo_id: String,
++    pub proposal_id: String,
++    pub agent_id: String,
++    pub proposal_status: ProposalStatus,
++    pub made_it_in: bool,
++    pub verdict: ReceiptVerdict,
++    pub reason_code: ReceiptReason,
++    pub summary: String,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub revision: Option<ReceiptRevision>,
++    pub current_repo_head_sequence: i64,
++    pub base_head_sequence: i64,
++    pub evidence_summary: ReceiptEvidenceSummary,
++    pub full_evidence_url: String,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub full_evidence: Option<PromotionReceiptEvidence>,
++}
+diff --git a/aether-rs/crates/server/src/db_postgres.rs b/aether-rs/crates/server/src/db_postgres.rs
+index a50273580834b02485eaadf6fd06144c0d412170..bb01129655b3d0a781dd141accbccfa824e4ceae 100644
+--- a/aether-rs/crates/server/src/db_postgres.rs
++++ b/aether-rs/crates/server/src/db_postgres.rs
+@@ -262,6 +262,14 @@ pub fn create_app(state: Arc<PgAppState>) -> Router {
+             "/v1/repos/:id/proposals",
+             get(list_proposals).post(submit_proposal),
+         )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt",
++            get(get_proposal_receipt),
++        )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt/evidence",
++            get(get_proposal_receipt_evidence),
++        )
+         .route("/v1/repos/:id/head", get(get_head))
+         .route("/v1/repos/:id/frontier", get(get_frontier))
+         .route(
+@@ -2599,3 +2607,57 @@ async fn get_frontier(
+         arbitrated_snapshot_id: arbitrated,
+     }))
+ }
++
++#[derive(Debug, Deserialize)]
++struct PgReceiptQuery {
++    #[serde(default)]
++    include_evidence: bool,
++}
++
++async fn get_proposal_receipt(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    Query(query): Query<PgReceiptQuery>,
++    State(state): State<Arc<PgAppState>>,
++) -> Result<Json<models::entities::PromotionReceiptResponse>, axum::http::StatusCode> {
++    let service = services::receipt_service::ReceiptService::new(state.pool.clone());
++    match service
++        .get_receipt(&repo_id, &proposal_id, query.include_evidence)
++        .await
++    {
++        Ok(receipt) => Ok(Json(receipt)),
++        Err(services::receipt_service::ReceiptError::NotFound(_)) => {
++            Err(axum::http::StatusCode::NOT_FOUND)
++        }
++        Err(services::receipt_service::ReceiptError::Database(e)) => {
++            tracing::error!(
++                "Failed to build promotion receipt (PG) for repo={} proposal={}: {}",
++                repo_id,
++                proposal_id,
++                e
++            );
++            Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR)
++        }
++    }
++}
++
++async fn get_proposal_receipt_evidence(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    State(state): State<Arc<PgAppState>>,
++) -> Result<Json<models::entities::PromotionReceiptEvidence>, axum::http::StatusCode> {
++    let service = services::receipt_service::ReceiptService::new(state.pool.clone());
++    match service.get_full_evidence(&repo_id, &proposal_id).await {
++        Ok(evidence) => Ok(Json(evidence)),
++        Err(services::receipt_service::ReceiptError::NotFound(_)) => {
++            Err(axum::http::StatusCode::NOT_FOUND)
++        }
++        Err(services::receipt_service::ReceiptError::Database(e)) => {
++            tracing::error!(
++                "Failed to load promotion receipt evidence (PG) for repo={} proposal={}: {}",
++                repo_id,
++                proposal_id,
++                e
++            );
++            Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR)
++        }
++    }
++}
+diff --git a/aether-rs/crates/server/src/main.rs b/aether-rs/crates/server/src/main.rs
+index 169f7ff9b424784313dab6034810497fa5fa8e83..811126837d6d4d1f239c8d6c3a613ff87d8effdf 100644
+--- a/aether-rs/crates/server/src/main.rs
++++ b/aether-rs/crates/server/src/main.rs
+@@ -10,14 +10,15 @@ use anyhow::Context;
+ use axum::Json;
+ #[cfg(feature = "db-sqlite")]
+ use axum::{
+-    extract::{Path, State},
++    extract::{Path, Query, State},
+     routing::{get, post},
+     Json, Router,
+ };
+ #[cfg(feature = "db-sqlite")]
+ use models::entities::{
+-    HeadResponse, PromotionListResponse, PromotionRequest, PromotionResponse, ProposalCreate,
+-    ProposalListResponse, ProposalResponse, ProposalStatus, Repository,
++    HeadResponse, PromotionListResponse, PromotionReceiptEvidence, PromotionReceiptResponse,
++    PromotionRequest, PromotionResponse, ProposalCreate, ProposalListResponse, ProposalResponse,
++    ProposalStatus, Repository,
+ };
+ #[cfg(feature = "db-sqlite")]
+ use serde::{Deserialize, Serialize};
+@@ -103,7 +104,23 @@ async fn main() -> anyhow::Result<()> {
+     });
+ 
+     // 4. Register strictly-typed Axum routes
+-    let app = Router::new()
++    let app = build_sqlite_app(state);
++
++    let host = resolve_server_host_from_env()?;
++    let port: u16 = std::env::var("PORT")
++        .ok()
++        .and_then(|v| v.parse().ok())
++        .unwrap_or(8100);
++    let listener = tokio::net::TcpListener::bind(format!("{}:{}", host, port)).await?;
++    tracing::info!("Aether-RS Server listening on {}", listener.local_addr()?);
++    axum::serve(listener, app).await?;
++
++    Ok(())
++}
++
++#[cfg(feature = "db-sqlite")]
++fn build_sqlite_app(state: Arc<AppState>) -> Router {
++    Router::new()
+         // Step 1: Health & root API parity
+         .route("/", get(root_handler))
+         .route("/v1/health", get(health_check))
+@@ -113,6 +130,14 @@ async fn main() -> anyhow::Result<()> {
+             "/v1/repos/:id/proposals",
+             get(list_proposals).post(submit_proposal),
+         )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt",
++            get(get_proposal_receipt),
++        )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt/evidence",
++            get(get_proposal_receipt_evidence),
++        )
+         .route("/v1/repos/:id/head", get(get_head))
+         .route(
+             "/v1/repos/:id/promotions",
+@@ -120,18 +145,7 @@ async fn main() -> anyhow::Result<()> {
+         )
+         .route("/v1/repos/:id/commit_promotion", post(commit_promotion))
+         .layer(axum::middleware::from_fn(api_token_auth_middleware))
+-        .with_state(state);
+-
+-    let host = resolve_server_host_from_env()?;
+-    let port: u16 = std::env::var("PORT")
+-        .ok()
+-        .and_then(|v| v.parse().ok())
+-        .unwrap_or(8100);
+-    let listener = tokio::net::TcpListener::bind(format!("{}:{}", host, port)).await?;
+-    tracing::info!("Aether-RS Server listening on {}", listener.local_addr()?);
+-    axum::serve(listener, app).await?;
+-
+-    Ok(())
++        .with_state(state)
+ }
+ 
+ // ----------------------------------------------------------------------------
+@@ -1374,6 +1388,304 @@ async fn commit_promotion(
+     }))
+ }
+ 
++#[cfg(feature = "db-sqlite")]
++#[derive(Debug, Deserialize)]
++struct ReceiptQuery {
++    #[serde(default)]
++    include_evidence: bool,
++}
++
++#[cfg(feature = "db-sqlite")]
++async fn get_proposal_receipt(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    Query(query): Query<ReceiptQuery>,
++    State(state): State<Arc<AppState>>,
++) -> Result<Json<PromotionReceiptResponse>, axum::http::StatusCode> {
++    let service = services::receipt_service::ReceiptService::new(state.pool.clone());
++    match service
++        .get_receipt(&repo_id, &proposal_id, query.include_evidence)
++        .await
++    {
++        Ok(receipt) => Ok(Json(receipt)),
++        Err(services::receipt_service::ReceiptError::NotFound(_)) => {
++            Err(axum::http::StatusCode::NOT_FOUND)
++        }
++        Err(services::receipt_service::ReceiptError::Database(e)) => {
++            tracing::error!(
++                "Failed to build promotion receipt for repo={} proposal={}: {}",
++                repo_id,
++                proposal_id,
++                e
++            );
++            Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR)
++        }
++    }
++}
++
++#[cfg(feature = "db-sqlite")]
++async fn get_proposal_receipt_evidence(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    State(state): State<Arc<AppState>>,
++) -> Result<Json<PromotionReceiptEvidence>, axum::http::StatusCode> {
++    let service = services::receipt_service::ReceiptService::new(state.pool.clone());
++    match service.get_full_evidence(&repo_id, &proposal_id).await {
++        Ok(evidence) => Ok(Json(evidence)),
++        Err(services::receipt_service::ReceiptError::NotFound(_)) => {
++            Err(axum::http::StatusCode::NOT_FOUND)
++        }
++        Err(services::receipt_service::ReceiptError::Database(e)) => {
++            tracing::error!(
++                "Failed to load promotion receipt evidence for repo={} proposal={}: {}",
++                repo_id,
++                proposal_id,
++                e
++            );
++            Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR)
++        }
++    }
++}
++
++#[cfg(all(test, feature = "db-sqlite", not(feature = "db-postgres")))]
++mod receipt_http_tests {
++    use super::*;
++
++    #[tokio::test]
++    async fn test_receipt_endpoints_end_to_end_sqlite() {
++        let pool = sqlx::sqlite::SqlitePoolOptions::new()
++            .max_connections(1)
++            .connect("sqlite::memory:")
++            .await
++            .expect("connect sqlite memory");
++
++        sqlx::migrate!("./migrations")
++            .run(&pool)
++            .await
++            .expect("run sqlite migrations");
++
++        let trust_service = Arc::new(services::trust_service::TrustService::new(pool.clone()));
++        let state = Arc::new(AppState {
++            pool: pool.clone(),
++            trust_service,
++        });
++        let app = build_sqlite_app(state);
++
++        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
++            .await
++            .expect("bind ephemeral port");
++        let addr = listener.local_addr().unwrap();
++        let server_handle = tokio::spawn(async move {
++            let _ = axum::serve(listener, app).await;
++        });
++
++        let client = reqwest::Client::new();
++        let base = format!("http://{}/v1", addr);
++
++        // 1. Create repository
++        let repo_resp: Repository = client
++            .post(format!("{}/repos", base))
++            .json(&serde_json::json!({ "name": "receipt-http-test" }))
++            .send()
++            .await
++            .unwrap()
++            .json()
++            .await
++            .unwrap();
++
++        // 2. Submit two proposals
++        let p1_resp: ProposalResponse = client
++            .post(format!("{}/repos/{}/proposals", base, repo_resp.id))
++            .json(&serde_json::json!({
++                "agent_id": "agent_a",
++                "change_type": "full_file",
++                "change_content": "fn main() {}\n",
++                "affected_paths": ["src/main.rs"],
++                "confidence_score": 0.9
++            }))
++            .send()
++            .await
++            .unwrap()
++            .json()
++            .await
++            .unwrap();
++
++        let p2_resp: ProposalResponse = client
++            .post(format!("{}/repos/{}/proposals", base, repo_resp.id))
++            .json(&serde_json::json!({
++                "agent_id": "agent_b",
++                "change_type": "full_file",
++                "change_content": "fn alt() {}\n",
++                "affected_paths": ["src/main.rs"],
++                "confidence_score": 0.8
++            }))
++            .send()
++            .await
++            .unwrap()
++            .json()
++            .await
++            .unwrap();
++
++        // 3. Before promotion, receipt reports in_progress / pending_evaluation
++        let pending_receipt: PromotionReceiptResponse = client
++            .get(format!(
++                "{}/repos/{}/proposals/{}/receipt",
++                base, repo_resp.id, p1_resp.proposal_id
++            ))
++            .send()
++            .await
++            .unwrap()
++            .json()
++            .await
++            .unwrap();
++        assert!(!pending_receipt.made_it_in);
++        assert_eq!(
++            pending_receipt.verdict,
++            models::entities::ReceiptVerdict::InProgress
++        );
++        assert_eq!(
++            pending_receipt.reason_code,
++            models::entities::ReceiptReason::PendingEvaluation
++        );
++        assert!(pending_receipt.revision.is_none());
++        assert!(pending_receipt.full_evidence.is_none());
++
++        // 4. Commit a promotion including p1 and resolving a conflict set against p2
++        let now = chrono::Utc::now();
++        sqlx::query(
++            "INSERT INTO aether_snapshots (id, repo_id, head_sequence, included_proposals, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)",
++        )
++        .bind("snap_http_1")
++        .bind(&repo_resp.id)
++        .bind(1i64)
++        .bind(serde_json::to_string(&vec![&p1_resp.proposal_id]).unwrap())
++        .bind("sha256_http_1")
++        .bind(now)
++        .execute(&pool)
++        .await
++        .unwrap();
++
++        sqlx::query(
++            "INSERT INTO aether_conflict_sets (id, repo_id, path, proposal_ids, resolved, created_at) VALUES (?, ?, ?, ?, ?, ?)",
++        )
++        .bind("cs_http_1")
++        .bind(&repo_resp.id)
++        .bind("src/main.rs")
++        .bind(serde_json::to_string(&vec![&p1_resp.proposal_id, &p2_resp.proposal_id]).unwrap())
++        .bind(false)
++        .bind(now)
++        .execute(&pool)
++        .await
++        .unwrap();
++
++        let commit_status = client
++            .post(format!("{}/repos/{}/commit_promotion", base, repo_resp.id))
++            .json(&serde_json::json!({
++                "promotion_id": "prom_http_1",
++                "snapshot_id": "snap_http_1",
++                "included_proposals": [p1_resp.proposal_id],
++                "excluded_proposals": [p2_resp.proposal_id],
++                "evidence": { "tests": "PASS" },
++                "policy_score": 1.0,
++                "final_score": 0.9,
++                "confidence_score": 0.9,
++                "triggered_by": "test",
++                "operation_node": null,
++                "conflict_resolutions": [{
++                    "conflict_set_id": "cs_http_1",
++                    "active_choice_id": p1_resp.proposal_id,
++                    "losing_proposal_ids": [p2_resp.proposal_id]
++                }]
++            }))
++            .send()
++            .await
++            .unwrap()
++            .status();
++        assert!(commit_status.is_success());
++
++        // 5. Short receipt for p1: promoted to canonical revision 1
++        let promoted_receipt: PromotionReceiptResponse = client
++            .get(format!(
++                "{}/repos/{}/proposals/{}/receipt",
++                base, repo_resp.id, p1_resp.proposal_id
++            ))
++            .send()
++            .await
++            .unwrap()
++            .json()
++            .await
++            .unwrap();
++        assert!(promoted_receipt.made_it_in);
++        assert_eq!(
++            promoted_receipt.verdict,
++            models::entities::ReceiptVerdict::Promoted
++        );
++        assert_eq!(
++            promoted_receipt.reason_code,
++            models::entities::ReceiptReason::PromotedToCanonical
++        );
++        assert!(promoted_receipt.full_evidence.is_none());
++        let rev = promoted_receipt.revision.as_ref().unwrap();
++        assert_eq!(rev.head_sequence, 1);
++        assert_eq!(rev.promotion_id, "prom_http_1");
++        assert_eq!(rev.snapshot_id, "snap_http_1");
++        assert_eq!(rev.content_hash, "sha256_http_1");
++        assert!(rev.is_canonical_head);
++
++        // 6. Full evidence endpoint for p1 returns complete evidence bundle
++        let full_ev: PromotionReceiptEvidence = client
++            .get(format!(
++                "{}/repos/{}/proposals/{}/receipt/evidence",
++                base, repo_resp.id, p1_resp.proposal_id
++            ))
++            .send()
++            .await
++            .unwrap()
++            .json()
++            .await
++            .unwrap();
++        assert_eq!(full_ev.matching_promotions.len(), 1);
++        assert_eq!(full_ev.matching_promotions[0].id, "prom_http_1");
++        assert!(full_ev.reached_snapshot.is_some());
++
++        // 7. Receipt for p2 with ?include_evidence=true reports superseded by conflict winner
++        let loser_receipt: PromotionReceiptResponse = client
++            .get(format!(
++                "{}/repos/{}/proposals/{}/receipt?include_evidence=true",
++                base, repo_resp.id, p2_resp.proposal_id
++            ))
++            .send()
++            .await
++            .unwrap()
++            .json()
++            .await
++            .unwrap();
++        assert!(!loser_receipt.made_it_in);
++        assert_eq!(
++            loser_receipt.verdict,
++            models::entities::ReceiptVerdict::NotPromoted
++        );
++        assert_eq!(
++            loser_receipt.reason_code,
++            models::entities::ReceiptReason::SupersededByConflictWinner
++        );
++        assert!(loser_receipt.revision.is_none());
++        assert!(loser_receipt.full_evidence.is_some());
++
++        // 8. Missing proposal returns 404
++        let not_found_status = client
++            .get(format!(
++                "{}/repos/{}/proposals/prop_missing/receipt",
++                base, repo_resp.id
++            ))
++            .send()
++            .await
++            .unwrap()
++            .status();
++        assert_eq!(not_found_status, reqwest::StatusCode::NOT_FOUND);
++
++        server_handle.abort();
++    }
++}
++
+ #[cfg(test)]
+ mod security_tests {
+     use super::*;
+diff --git a/aether-rs/crates/services/src/lib.rs b/aether-rs/crates/services/src/lib.rs
+index e225777c70d987c578a7356b25653a444b66b045..33c495642f4b0ec76df62741b760e87bb19d25e8 100644
+--- a/aether-rs/crates/services/src/lib.rs
++++ b/aether-rs/crates/services/src/lib.rs
+@@ -1,6 +1,8 @@
+ pub mod gate_runner;
+ pub mod promotion_engine;
+ pub mod promotion_orchestrator;
++pub mod receipt_decision_bridge;
++pub mod receipt_service;
+ pub mod trust_service;
+ 
+ // Backend-specific type aliases.
+diff --git a/aether-rs/crates/services/src/receipt_decision_bridge.rs b/aether-rs/crates/services/src/receipt_decision_bridge.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e351df4495fa264e7a164d82fadaa006b2ffd5c1
+--- /dev/null
++++ b/aether-rs/crates/services/src/receipt_decision_bridge.rs
+@@ -0,0 +1,808 @@
++//! Boundary bridge for the formally verified Rattle promotion-receipt decision logic.
++//!
++//! The authoritative, formally specified and AnTT-verified implementation lives in:
++//!   `aether-rs/rattle/receipt_decision/src/lib.rt`
++//!   `aether-rs/rattle/receipt_decision/specs/Lib.antt`
++//!   `aether-rs/rattle/receipt_decision/proofs/Invariants.antt`
++//!   `aether-rs/rattle/receipt_decision/proofs/Lib.antt`
++//!
++//! Because verified Rattle libraries cannot be called via C FFI without setting
++//! `proved = False` (and Cargo does not compile `.rt` directly), this module defines
++//! the exact flat-value boundary types, observation encodings, and a line-for-line
++//! structural mirror (`VerifiedRattleMirrorEngine`) of the verified Rattle functions.
++
++use models::entities::{
++    GateStatus, ProposalStatus, ReceiptConflictState, ReceiptDecisionInput, ReceiptReason,
++    ReceiptVerdict,
++};
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum GateVerdict {
++    GatesOk,
++    GatesFailed,
++    GatesErrored,
++    GatesMissing,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct GateSummaryCounts {
++    pub passed: usize,
++    pub required_passed: usize,
++    pub required_failed: usize,
++    pub required_errored: usize,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct EventSummaryCounts {
++    pub latest_cause: u8,
++    pub terminal_event_count: usize,
++    pub saw_semantic_fallback: bool,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct ReceiptDecisionOutput {
++    pub verdict: ReceiptVerdict,
++    pub reason: ReceiptReason,
++    pub reached_sequence: Option<u64>,
++    pub is_canonical_head: bool,
++    pub gate_summary: GateSummaryCounts,
++    pub event_summary: EventSummaryCounts,
++}
++
++/// Abstract decision engine boundary so callers depend only on the flat-value contract.
++pub trait ReceiptDecisionEngine: Send + Sync {
++    fn evaluate(&self, input: &ReceiptDecisionInput) -> ReceiptDecisionOutput;
++}
++
++/// Encode a `GateResult` status + `required` flag into the Rattle byte domain:
++/// - Optional gates: 0=Pending, 1=Running, 2=Pass, 3=Fail, 4=Skip, 5=Error
++/// - Required gates: 10=Pending, 11=Running, 12=Pass, 13=Fail, 14=Skip, 15=Error
++pub fn encode_gate_observation(required: bool, status: &GateStatus) -> u8 {
++    let base = match status {
++        GateStatus::Pending => 0,
++        GateStatus::Running => 1,
++        GateStatus::Pass => 2,
++        GateStatus::Fail => 3,
++        GateStatus::Skip => 4,
++        GateStatus::Error => 5,
++    };
++    if required {
++        10 + base
++    } else {
++        base
++    }
++}
++
++/// Encode a `aether_system_metric_events` row (`event_type`, `event_reason`) into the
++/// Rattle event byte domain (`0..=9`). Normalizes `event_type` case-insensitively to
++/// handle both uppercase (`STATUS_REJECTED`) and snake_case (`status_rejected`) rows.
++pub fn encode_metric_event(event_type: &str, event_reason: Option<&str>) -> u8 {
++    let ev_type = event_type.trim().to_ascii_lowercase();
++    let reason = event_reason.unwrap_or("").trim().to_ascii_lowercase();
++
++    match ev_type.as_str() {
++        "status_promoted" => 1,
++        "status_rejected" => {
++            if reason.contains("gate") {
++                2
++            } else if reason.contains("apply") || reason.contains("patch") || reason.contains("diff")
++            {
++                3
++            } else {
++                4
++            }
++        }
++        "status_superseded" => {
++            if reason.starts_with("superseded by ") || reason.contains("conflict") {
++                5
++            } else if reason.contains("spatial") || reason.contains("overlap") {
++                6
++            } else {
++                7
++            }
++        }
++        "status_quarantined" => 8,
++        "semantic_fallback" => 9,
++        _ => 0,
++    }
++}
++
++pub fn parse_proposal_status(raw: &str) -> ProposalStatus {
++    match raw.trim().to_ascii_uppercase().as_str() {
++        "INGESTED" => ProposalStatus::Ingested,
++        "PENDING" => ProposalStatus::Pending,
++        "EVALUATING" => ProposalStatus::Evaluating,
++        "PROMOTED" => ProposalStatus::Promoted,
++        "REJECTED" => ProposalStatus::Rejected,
++        "QUARANTINED" => ProposalStatus::Quarantined,
++        "SUPERSEDED" => ProposalStatus::Superseded,
++        _ => ProposalStatus::Pending,
++    }
++}
++
++pub fn proposal_status_str(status: &ProposalStatus) -> &'static str {
++    match status {
++        ProposalStatus::Ingested => "INGESTED",
++        ProposalStatus::Pending => "PENDING",
++        ProposalStatus::Evaluating => "EVALUATING",
++        ProposalStatus::Promoted => "PROMOTED",
++        ProposalStatus::Rejected => "REJECTED",
++        ProposalStatus::Quarantined => "QUARANTINED",
++        ProposalStatus::Superseded => "SUPERSEDED",
++    }
++}
++
++// ============================================================================
++// 1-to-1 structural mirror of `aether-rs/rattle/receipt_decision/src/lib.rt`
++// ============================================================================
++
++pub fn summarize_gates(gates: &[u8]) -> (usize, usize, usize, usize) {
++    let mut passed: usize = 0;
++    let mut reqpass: usize = 0;
++    let mut reqfail: usize = 0;
++    let mut reqerr: usize = 0;
++    for &g in gates {
++        if g == 2 || g == 4 {
++            passed += 1;
++        } else if g == 12 || g == 14 {
++            passed += 1;
++            reqpass += 1;
++        } else if g == 13 {
++            reqfail += 1;
++        } else if g == 15 {
++            reqerr += 1;
++        }
++    }
++    (passed, reqpass, reqfail, reqerr)
++}
++
++pub fn earliest_revision(seqs: &[u64]) -> Option<u64> {
++    let mut best: Option<u64> = None;
++    for &seq in seqs {
++        match best {
++            None => {
++                best = Some(seq);
++            }
++            Some(cur) => {
++                if seq < cur {
++                    best = Some(seq);
++                }
++            }
++        }
++    }
++    best
++}
++
++pub fn summarize_events(events: &[u8]) -> (u8, usize, bool) {
++    let mut cause: u8 = 0;
++    let mut count: usize = 0;
++    let mut fallback: bool = false;
++    for &ev in events {
++        if ev == 9 {
++            fallback = true;
++        } else if (2..=8).contains(&ev) {
++            cause = ev;
++            count += 1;
++        }
++    }
++    (cause, count, fallback)
++}
++
++pub fn classify_gate_failure(
++    configured_required: usize,
++    req_passed: usize,
++    req_failed: usize,
++    req_errored: usize,
++) -> GateVerdict {
++    if 0 < req_failed {
++        GateVerdict::GatesFailed
++    } else if 0 < req_errored {
++        GateVerdict::GatesErrored
++    } else if req_passed < configured_required {
++        GateVerdict::GatesMissing
++    } else {
++        GateVerdict::GatesOk
++    }
++}
++
++pub fn classify_superseded_from_event(event_cause: u8) -> ReceiptReason {
++    if event_cause == 5 {
++        ReceiptReason::SupersededByConflictWinner
++    } else if event_cause == 6 {
++        ReceiptReason::SupersededBySpatialOverlap
++    } else {
++        ReceiptReason::SupersededOther
++    }
++}
++
++pub fn classify_superseded_reason(
++    event_cause: u8,
++    conflict_state: ReceiptConflictState,
++) -> ReceiptReason {
++    match conflict_state {
++        ReceiptConflictState::WonByOther => ReceiptReason::SupersededByConflictWinner,
++        ReceiptConflictState::None
++        | ReceiptConflictState::Pending
++        | ReceiptConflictState::WonBySelf => classify_superseded_from_event(event_cause),
++    }
++}
++
++pub fn classify_rejected_fallback(event_cause: u8, excluded_from_promotion: bool) -> ReceiptReason {
++    if event_cause == 2 {
++        ReceiptReason::RequiredGateFailed
++    } else if event_cause == 3 {
++        ReceiptReason::ApplyFailed
++    } else if excluded_from_promotion {
++        ReceiptReason::ExcludedFromPromotion
++    } else {
++        ReceiptReason::RejectedOther
++    }
++}
++
++pub fn classify_rejected_reason(
++    gate_verdict: GateVerdict,
++    has_gate_evidence: bool,
++    event_cause: u8,
++    excluded_from_promotion: bool,
++) -> ReceiptReason {
++    match gate_verdict {
++        GateVerdict::GatesFailed => ReceiptReason::RequiredGateFailed,
++        GateVerdict::GatesErrored => ReceiptReason::RequiredGateErrored,
++        GateVerdict::GatesMissing => {
++            if event_cause == 2 {
++                ReceiptReason::RequiredGateFailed
++            } else if event_cause == 3 {
++                ReceiptReason::ApplyFailed
++            } else if has_gate_evidence {
++                ReceiptReason::RequiredGateMissing
++            } else if excluded_from_promotion {
++                ReceiptReason::ExcludedFromPromotion
++            } else {
++                ReceiptReason::RejectedOther
++            }
++        }
++        GateVerdict::GatesOk => classify_rejected_fallback(event_cause, excluded_from_promotion),
++    }
++}
++
++pub fn classify_pending_after_conflict(
++    excluded_from_promotion: bool,
++    base_head_seq: u64,
++    repo_head_seq: u64,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool) {
++    if excluded_from_promotion {
++        (
++            ReceiptVerdict::NotPromoted,
++            ReceiptReason::ExcludedFromPromotion,
++            None,
++            false,
++        )
++    } else if base_head_seq < repo_head_seq {
++        (
++            ReceiptVerdict::InProgress,
++            ReceiptReason::PendingStaleBase,
++            None,
++            false,
++        )
++    } else {
++        (
++            ReceiptVerdict::InProgress,
++            ReceiptReason::PendingEvaluation,
++            None,
++            false,
++        )
++    }
++}
++
++pub fn classify_pending_no_gate_block(
++    conflict_state: ReceiptConflictState,
++    excluded_from_promotion: bool,
++    base_head_seq: u64,
++    repo_head_seq: u64,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool) {
++    match conflict_state {
++        ReceiptConflictState::WonByOther => (
++            ReceiptVerdict::NotPromoted,
++            ReceiptReason::SupersededByConflictWinner,
++            None,
++            false,
++        ),
++        ReceiptConflictState::None
++        | ReceiptConflictState::Pending
++        | ReceiptConflictState::WonBySelf => {
++            classify_pending_after_conflict(excluded_from_promotion, base_head_seq, repo_head_seq)
++        }
++    }
++}
++
++pub fn classify_pending_outcome(
++    gate_verdict: GateVerdict,
++    has_gate_evidence: bool,
++    conflict_state: ReceiptConflictState,
++    excluded_from_promotion: bool,
++    base_head_seq: u64,
++    repo_head_seq: u64,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool) {
++    if has_gate_evidence {
++        match gate_verdict {
++            GateVerdict::GatesFailed => (
++                ReceiptVerdict::NotPromoted,
++                ReceiptReason::RequiredGateFailed,
++                None,
++                false,
++            ),
++            GateVerdict::GatesErrored => (
++                ReceiptVerdict::NotPromoted,
++                ReceiptReason::RequiredGateErrored,
++                None,
++                false,
++            ),
++            GateVerdict::GatesMissing => (
++                ReceiptVerdict::NotPromoted,
++                ReceiptReason::RequiredGateMissing,
++                None,
++                false,
++            ),
++            GateVerdict::GatesOk => classify_pending_no_gate_block(
++                conflict_state,
++                excluded_from_promotion,
++                base_head_seq,
++                repo_head_seq,
++            ),
++        }
++    } else {
++        classify_pending_no_gate_block(
++            conflict_state,
++            excluded_from_promotion,
++            base_head_seq,
++            repo_head_seq,
++        )
++    }
++}
++
++#[allow(clippy::too_many_arguments)]
++pub fn decide_receipt(
++    status: ProposalStatus,
++    included_rev: Option<u64>,
++    reached_head_is_canonical: bool,
++    repo_head_seq: u64,
++    base_head_seq: u64,
++    gate_verdict: GateVerdict,
++    has_gate_evidence: bool,
++    event_cause: u8,
++    conflict_state: ReceiptConflictState,
++    excluded_from_promotion: bool,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool) {
++    match included_rev {
++        Some(seq) => {
++            let canonical = reached_head_is_canonical && seq == repo_head_seq;
++            let reason = if canonical {
++                ReceiptReason::PromotedToCanonical
++            } else {
++                ReceiptReason::PromotedEarlierRevision
++            };
++            (ReceiptVerdict::Promoted, reason, Some(seq), canonical)
++        }
++        None => match status {
++            ProposalStatus::Promoted => (
++                ReceiptVerdict::Indeterminate,
++                ReceiptReason::MissingPromotionRecord,
++                None,
++                false,
++            ),
++            ProposalStatus::Quarantined => (
++                ReceiptVerdict::NotPromoted,
++                ReceiptReason::Quarantined,
++                None,
++                false,
++            ),
++            ProposalStatus::Superseded => {
++                let reason = classify_superseded_reason(event_cause, conflict_state);
++                (ReceiptVerdict::NotPromoted, reason, None, false)
++            }
++            ProposalStatus::Rejected => {
++                let reason = classify_rejected_reason(
++                    gate_verdict,
++                    has_gate_evidence,
++                    event_cause,
++                    excluded_from_promotion,
++                );
++                (ReceiptVerdict::NotPromoted, reason, None, false)
++            }
++            ProposalStatus::Pending => classify_pending_outcome(
++                gate_verdict,
++                has_gate_evidence,
++                conflict_state,
++                excluded_from_promotion,
++                base_head_seq,
++                repo_head_seq,
++            ),
++            ProposalStatus::Evaluating => (
++                ReceiptVerdict::InProgress,
++                ReceiptReason::Evaluating,
++                None,
++                false,
++            ),
++            ProposalStatus::Ingested => (
++                ReceiptVerdict::InProgress,
++                ReceiptReason::Ingested,
++                None,
++                false,
++            ),
++        },
++    }
++}
++
++#[allow(clippy::too_many_arguments)]
++pub fn decide_receipt_from_evidence(
++    status: ProposalStatus,
++    included_seqs: &[u64],
++    reached_head_is_canonical: bool,
++    repo_head_seq: u64,
++    base_head_seq: u64,
++    configured_required_gates: usize,
++    gates: &[u8],
++    events: &[u8],
++    conflict_state: ReceiptConflictState,
++    excluded_from_promotion: bool,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool) {
++    let gs = summarize_gates(gates);
++    let included_rev = earliest_revision(included_seqs);
++    let ev = summarize_events(events);
++    let gate_verdict = classify_gate_failure(configured_required_gates, gs.1, gs.2, gs.3);
++    let has_gate_evidence = !gates.is_empty();
++    decide_receipt(
++        status,
++        included_rev,
++        reached_head_is_canonical,
++        repo_head_seq,
++        base_head_seq,
++        gate_verdict,
++        has_gate_evidence,
++        ev.0,
++        conflict_state,
++        excluded_from_promotion,
++    )
++}
++
++#[derive(Debug, Default, Clone, Copy)]
++pub struct VerifiedRattleMirrorEngine;
++
++impl ReceiptDecisionEngine for VerifiedRattleMirrorEngine {
++    fn evaluate(&self, input: &ReceiptDecisionInput) -> ReceiptDecisionOutput {
++        let gs = summarize_gates(&input.gate_codes);
++        let ev = summarize_events(&input.event_codes);
++        let status = parse_proposal_status(&input.proposal_status);
++
++        let (verdict, reason, reached_sequence, is_canonical_head) = decide_receipt_from_evidence(
++            status,
++            &input.included_sequences,
++            input.reached_head_is_canonical,
++            input.repo_head_sequence,
++            input.base_head_sequence,
++            input.configured_required_gates,
++            &input.gate_codes,
++            &input.event_codes,
++            input.conflict_state,
++            input.excluded_from_promotion,
++        );
++
++        ReceiptDecisionOutput {
++            verdict,
++            reason,
++            reached_sequence,
++            is_canonical_head,
++            gate_summary: GateSummaryCounts {
++                passed: gs.0,
++                required_passed: gs.1,
++                required_failed: gs.2,
++                required_errored: gs.3,
++            },
++            event_summary: EventSummaryCounts {
++                latest_cause: ev.0,
++                terminal_event_count: ev.1,
++                saw_semantic_fallback: ev.2,
++            },
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn reason_consistent(v: ReceiptVerdict, r: ReceiptReason) -> bool {
++        match r {
++            ReceiptReason::PromotedToCanonical | ReceiptReason::PromotedEarlierRevision => {
++                v == ReceiptVerdict::Promoted
++            }
++            ReceiptReason::RequiredGateFailed
++            | ReceiptReason::RequiredGateErrored
++            | ReceiptReason::RequiredGateMissing
++            | ReceiptReason::ApplyFailed
++            | ReceiptReason::SupersededByConflictWinner
++            | ReceiptReason::SupersededBySpatialOverlap
++            | ReceiptReason::SupersededOther
++            | ReceiptReason::Quarantined
++            | ReceiptReason::ExcludedFromPromotion
++            | ReceiptReason::RejectedOther => v == ReceiptVerdict::NotPromoted,
++            ReceiptReason::PendingEvaluation
++            | ReceiptReason::PendingStaleBase
++            | ReceiptReason::Evaluating
++            | ReceiptReason::Ingested => v == ReceiptVerdict::InProgress,
++            ReceiptReason::MissingPromotionRecord => v == ReceiptVerdict::Indeterminate,
++        }
++    }
++
++    #[test]
++    fn test_summarize_gates_bounds_and_counts() {
++        let codes = vec![
++            encode_gate_observation(false, &GateStatus::Pass),
++            encode_gate_observation(false, &GateStatus::Skip),
++            encode_gate_observation(false, &GateStatus::Fail),
++            encode_gate_observation(true, &GateStatus::Pass),
++            encode_gate_observation(true, &GateStatus::Skip),
++            encode_gate_observation(true, &GateStatus::Fail),
++            encode_gate_observation(true, &GateStatus::Error),
++            encode_gate_observation(true, &GateStatus::Pending),
++        ];
++        let (passed, req_passed, req_failed, req_errored) = summarize_gates(&codes);
++        assert_eq!(passed, 4);
++        assert_eq!(req_passed, 2);
++        assert_eq!(req_failed, 1);
++        assert_eq!(req_errored, 1);
++        assert!(passed <= codes.len());
++        assert!(req_passed <= passed);
++        assert!(req_passed + req_failed + req_errored <= codes.len());
++    }
++
++    #[test]
++    fn test_earliest_revision_minimality_and_membership() {
++        assert_eq!(earliest_revision(&[]), None);
++        let seqs = vec![9, 4, 12, 4, 7];
++        let earliest = earliest_revision(&seqs);
++        assert_eq!(earliest, Some(4));
++        assert!(seqs.contains(&earliest.unwrap()));
++        assert!(seqs.iter().all(|&s| earliest.unwrap() <= s));
++    }
++
++    #[test]
++    fn test_summarize_events_chronological_latest_cause_and_fallback() {
++        let evs = vec![
++            encode_metric_event("SUBMIT_ACCEPTED", None),
++            encode_metric_event("SEMANTIC_FALLBACK", Some("fallback")),
++            encode_metric_event("STATUS_SUPERSEDED", Some("spatial_batching_exclusion")),
++            encode_metric_event(
++                "STATUS_REJECTED",
++                Some("sequential_degradation_apply_failed: bad hunk"),
++            ),
++        ];
++        let (cause, count, fallback) = summarize_events(&evs);
++        assert_eq!(cause, 3);
++        assert_eq!(count, 2);
++        assert!(fallback);
++    }
++
++    #[test]
++    fn test_decide_receipt_promoted_canonical_vs_earlier() {
++        let res_canon = decide_receipt_from_evidence(
++            ProposalStatus::Promoted,
++            &[5, 3],
++            true,
++            3,
++            2,
++            1,
++            &[12],
++            &[1],
++            ReceiptConflictState::None,
++            false,
++        );
++        assert_eq!(
++            res_canon,
++            (
++                ReceiptVerdict::Promoted,
++                ReceiptReason::PromotedToCanonical,
++                Some(3),
++                true
++            )
++        );
++        assert!(reason_consistent(res_canon.0, res_canon.1));
++
++        let res_earlier = decide_receipt_from_evidence(
++            ProposalStatus::Promoted,
++            &[3],
++            true,
++            7,
++            2,
++            1,
++            &[12],
++            &[1],
++            ReceiptConflictState::None,
++            false,
++        );
++        assert_eq!(
++            res_earlier,
++            (
++                ReceiptVerdict::Promoted,
++                ReceiptReason::PromotedEarlierRevision,
++                Some(3),
++                false
++            )
++        );
++        assert!(reason_consistent(res_earlier.0, res_earlier.1));
++    }
++
++    #[test]
++    fn test_decide_receipt_no_fabricated_revision_on_missing_promotion() {
++        let res = decide_receipt_from_evidence(
++            ProposalStatus::Promoted,
++            &[],
++            false,
++            4,
++            2,
++            0,
++            &[],
++            &[],
++            ReceiptConflictState::None,
++            false,
++        );
++        assert_eq!(
++            res,
++            (
++                ReceiptVerdict::Indeterminate,
++                ReceiptReason::MissingPromotionRecord,
++                None,
++                false
++            )
++        );
++        assert!(reason_consistent(res.0, res.1));
++    }
++
++    #[test]
++    fn test_decide_receipt_sqlite_pending_with_failed_required_gate() {
++        // Mirrors SQLite `request_promotion` leaving status=PENDING after policy_score==0.0.
++        let res = decide_receipt_from_evidence(
++            ProposalStatus::Pending,
++            &[],
++            false,
++            1,
++            1,
++            1,
++            &[13],
++            &[],
++            ReceiptConflictState::None,
++            false,
++        );
++        assert_eq!(
++            res,
++            (
++                ReceiptVerdict::NotPromoted,
++                ReceiptReason::RequiredGateFailed,
++                None,
++                false
++            )
++        );
++        assert!(reason_consistent(res.0, res.1));
++    }
++
++    #[test]
++    fn test_decide_receipt_pending_without_gate_evidence_stays_in_progress() {
++        let fresh = decide_receipt_from_evidence(
++            ProposalStatus::Pending,
++            &[],
++            false,
++            2,
++            2,
++            2,
++            &[],
++            &[],
++            ReceiptConflictState::None,
++            false,
++        );
++        assert_eq!(
++            fresh,
++            (
++                ReceiptVerdict::InProgress,
++                ReceiptReason::PendingEvaluation,
++                None,
++                false
++            )
++        );
++
++        let stale = decide_receipt_from_evidence(
++            ProposalStatus::Pending,
++            &[],
++            false,
++            5,
++            2,
++            2,
++            &[],
++            &[],
++            ReceiptConflictState::None,
++            false,
++        );
++        assert_eq!(
++            stale,
++            (
++                ReceiptVerdict::InProgress,
++                ReceiptReason::PendingStaleBase,
++                None,
++                false
++            )
++        );
++    }
++
++    #[test]
++    fn test_exhaustive_invariants_across_representative_grid() {
++        let statuses = [
++            ProposalStatus::Ingested,
++            ProposalStatus::Pending,
++            ProposalStatus::Evaluating,
++            ProposalStatus::Promoted,
++            ProposalStatus::Rejected,
++            ProposalStatus::Quarantined,
++            ProposalStatus::Superseded,
++        ];
++        let rev_sets: [&[u64]; 3] = [&[], &[2], &[4, 2]];
++        let gate_sets: [&[u8]; 5] = [&[], &[12], &[13], &[15], &[2]];
++        let event_sets: [&[u8]; 5] = [&[], &[2], &[3], &[5], &[6]];
++        let conflicts = [
++            ReceiptConflictState::None,
++            ReceiptConflictState::Pending,
++            ReceiptConflictState::WonBySelf,
++            ReceiptConflictState::WonByOther,
++        ];
++
++        for status in &statuses {
++            for inc in &rev_sets {
++                for &is_canon in &[false, true] {
++                    for &repo_seq in &[2u64, 5u64] {
++                        for &base_seq in &[1u64, 2u64] {
++                            for gates in &gate_sets {
++                                for events in &event_sets {
++                                    for &cs in &conflicts {
++                                        for &excl in &[false, true] {
++                                            let res = decide_receipt_from_evidence(
++                                                status.clone(),
++                                                inc,
++                                                is_canon,
++                                                repo_seq,
++                                                base_seq,
++                                                1,
++                                                gates,
++                                                events,
++                                                cs,
++                                                excl,
++                                            );
++                                            // Bijection: Promoted <-> Some(seq)
++                                            assert_eq!(
++                                                res.0 == ReceiptVerdict::Promoted,
++                                                res.2.is_some()
++                                            );
++                                            // No fabricated revisions
++                                            if let Some(seq) = res.2 {
++                                                assert!(inc.contains(&seq));
++                                                assert!(inc.iter().all(|&s| seq <= s));
++                                            }
++                                            // Canonical implies promoted at repo_head_seq
++                                            if res.3 {
++                                                assert_eq!(res.0, ReceiptVerdict::Promoted);
++                                                assert_eq!(
++                                                    res.1,
++                                                    ReceiptReason::PromotedToCanonical
++                                                );
++                                                assert_eq!(res.2, Some(repo_seq));
++                                            }
++                                            // Reason matches verdict
++                                            assert!(reason_consistent(res.0, res.1));
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/aether-rs/crates/services/src/receipt_service.rs b/aether-rs/crates/services/src/receipt_service.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8930cbffe11155a37fd1313dadf0bebfbd768c43
+--- /dev/null
++++ b/aether-rs/crates/services/src/receipt_service.rs
+@@ -0,0 +1,926 @@
++use crate::db;
++use crate::receipt_decision_bridge::{
++    encode_gate_observation, encode_metric_event, proposal_status_str, ReceiptDecisionEngine,
++    ReceiptDecisionOutput, VerifiedRattleMirrorEngine,
++};
++use models::entities::{
++    AetherHead, ConflictSet, GateConfig, GateResult, MetricEventRecord, OperationGraphNode,
++    Promotion, PromotionReceiptEvidence, PromotionReceiptResponse, Proposal, ReceiptConflictState,
++    ReceiptDecisionInput, ReceiptEvidenceSummary, ReceiptReason, ReceiptRevision, ReceiptVerdict,
++    Repository, Snapshot,
++};
++use std::collections::{HashMap, HashSet};
++use std::fmt;
++
++#[cfg(all(feature = "db-sqlite", not(feature = "db-postgres")))]
++mod queries {
++    pub const GET_REPO: &str = "SELECT * FROM aether_repositories WHERE id = ?";
++    pub const GET_PROPOSAL: &str = "SELECT * FROM aether_proposals WHERE id = ? AND repo_id = ?";
++    pub const LIST_PROMOTIONS: &str = "SELECT * FROM aether_promotions WHERE repo_id = ? ORDER BY to_head_sequence ASC, created_at ASC";
++    pub const GET_HEAD_BY_ID: &str = "SELECT * FROM aether_heads WHERE id = ?";
++    pub const GET_SNAPSHOT_BY_ID: &str = "SELECT * FROM aether_snapshots WHERE id = ?";
++    pub const LIST_OP_NODES_BY_PROMOTION: &str = "SELECT * FROM aether_operation_graph_nodes WHERE repo_id = ? AND promotion_id = ? ORDER BY created_at ASC";
++    pub const LIST_GATES_BY_PROPOSAL: &str = "SELECT * FROM aether_gate_results WHERE repo_id = ? AND proposal_id = ? ORDER BY started_at ASC, id ASC";
++    pub const LIST_GATES_BY_SNAPSHOT: &str = "SELECT * FROM aether_gate_results WHERE repo_id = ? AND snapshot_id = ? ORDER BY started_at ASC, id ASC";
++    pub const LIST_EVENTS_BY_PROPOSAL: &str = "SELECT id, repo_id, proposal_id, event_type, event_reason, path, created_at FROM aether_system_metric_events WHERE repo_id = ? AND proposal_id = ? ORDER BY created_at ASC, id ASC";
++    pub const GET_CONFLICT_SET_BY_ID: &str =
++        "SELECT * FROM aether_conflict_sets WHERE id = ? AND repo_id = ?";
++    pub const LIST_CONFLICT_SETS_BY_REPO: &str =
++        "SELECT * FROM aether_conflict_sets WHERE repo_id = ? ORDER BY created_at DESC";
++}
++
++#[cfg(feature = "db-postgres")]
++mod queries {
++    pub const GET_REPO: &str = "SELECT * FROM aether_repositories WHERE id = $1";
++    pub const GET_PROPOSAL: &str =
++        "SELECT * FROM aether_proposals WHERE id = $1 AND repo_id = $2";
++    pub const LIST_PROMOTIONS: &str = "SELECT * FROM aether_promotions WHERE repo_id = $1 ORDER BY to_head_sequence ASC, created_at ASC";
++    pub const GET_HEAD_BY_ID: &str = "SELECT * FROM aether_heads WHERE id = $1";
++    pub const GET_SNAPSHOT_BY_ID: &str = "SELECT * FROM aether_snapshots WHERE id = $1";
++    pub const LIST_OP_NODES_BY_PROMOTION: &str = "SELECT * FROM aether_operation_graph_nodes WHERE repo_id = $1 AND promotion_id = $2 ORDER BY created_at ASC";
++    pub const LIST_GATES_BY_PROPOSAL: &str = "SELECT * FROM aether_gate_results WHERE repo_id = $1 AND proposal_id = $2 ORDER BY started_at ASC, id ASC";
++    pub const LIST_GATES_BY_SNAPSHOT: &str = "SELECT * FROM aether_gate_results WHERE repo_id = $1 AND snapshot_id = $2 ORDER BY started_at ASC, id ASC";
++    pub const LIST_EVENTS_BY_PROPOSAL: &str = "SELECT id, repo_id, proposal_id, event_type, event_reason, path, created_at FROM aether_system_metric_events WHERE repo_id = $1 AND proposal_id = $2 ORDER BY created_at ASC, id ASC";
++    pub const GET_CONFLICT_SET_BY_ID: &str =
++        "SELECT * FROM aether_conflict_sets WHERE id = $1 AND repo_id = $2";
++    pub const LIST_CONFLICT_SETS_BY_REPO: &str =
++        "SELECT * FROM aether_conflict_sets WHERE repo_id = $1 ORDER BY created_at DESC";
++}
++
++#[derive(Debug)]
++pub enum ReceiptError {
++    NotFound(String),
++    Database(sqlx::Error),
++}
++
++impl fmt::Display for ReceiptError {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self {
++            ReceiptError::NotFound(msg) => write!(f, "{}", msg),
++            ReceiptError::Database(err) => write!(f, "database error: {}", err),
++        }
++    }
++}
++
++impl std::error::Error for ReceiptError {}
++
++impl From<sqlx::Error> for ReceiptError {
++    fn from(err: sqlx::Error) -> Self {
++        ReceiptError::Database(err)
++    }
++}
++
++/// Strictly read-only service that assembles promotion receipts and full evidence bundles.
++/// Never mutates repository, proposal, gate, or promotion state.
++pub struct ReceiptService {
++    pool: db::Pool,
++    engine: Box<dyn ReceiptDecisionEngine>,
++}
++
++impl ReceiptService {
++    pub fn new(pool: db::Pool) -> Self {
++        Self {
++            pool,
++            engine: Box::new(VerifiedRattleMirrorEngine),
++        }
++    }
++
++    pub fn with_engine(pool: db::Pool, engine: Box<dyn ReceiptDecisionEngine>) -> Self {
++        Self { pool, engine }
++    }
++
++    pub async fn get_receipt(
++        &self,
++        repo_id: &str,
++        proposal_id: &str,
++        include_evidence: bool,
++    ) -> Result<PromotionReceiptResponse, ReceiptError> {
++        let (repo, evidence) = self.load_evidence(repo_id, proposal_id).await?;
++        let decision = self.engine.evaluate(&evidence.decision_input);
++
++        let revision = build_revision(&evidence, &decision);
++        let summary = format_summary(
++            &decision,
++            revision.as_ref(),
++            &evidence,
++            repo.head_sequence,
++            evidence.proposal.base_head_sequence,
++        );
++
++        let evidence_summary = ReceiptEvidenceSummary {
++            promotion_count: evidence.matching_promotions.len(),
++            excluded_promotion_count: evidence.excluding_promotions.len(),
++            gate_count: evidence.gate_results.len(),
++            gates_passed: decision.gate_summary.passed,
++            required_gates_configured: evidence.decision_input.configured_required_gates,
++            required_gates_passed: decision.gate_summary.required_passed,
++            required_gates_failed: decision.gate_summary.required_failed,
++            required_gates_errored: decision.gate_summary.required_errored,
++            event_count: evidence.metric_events.len(),
++            terminal_event_count: decision.event_summary.terminal_event_count,
++            has_conflict_set: evidence.conflict_set.is_some(),
++            semantic_fallback: decision.event_summary.saw_semantic_fallback,
++        };
++
++        let full_evidence_url = format!(
++            "/v1/repos/{}/proposals/{}/receipt/evidence",
++            repo_id, proposal_id
++        );
++
++        Ok(PromotionReceiptResponse {
++            repo_id: repo_id.to_string(),
++            proposal_id: evidence.proposal.id.clone(),
++            agent_id: evidence.proposal.agent_id.clone(),
++            proposal_status: evidence.proposal.status.clone(),
++            made_it_in: decision.verdict == ReceiptVerdict::Promoted,
++            verdict: decision.verdict,
++            reason_code: decision.reason,
++            summary,
++            revision,
++            current_repo_head_sequence: repo.head_sequence,
++            base_head_sequence: evidence.proposal.base_head_sequence,
++            evidence_summary,
++            full_evidence_url,
++            full_evidence: if include_evidence {
++                Some(evidence)
++            } else {
++                None
++            },
++        })
++    }
++
++    pub async fn get_full_evidence(
++        &self,
++        repo_id: &str,
++        proposal_id: &str,
++    ) -> Result<PromotionReceiptEvidence, ReceiptError> {
++        let (_repo, evidence) = self.load_evidence(repo_id, proposal_id).await?;
++        Ok(evidence)
++    }
++
++    async fn load_evidence(
++        &self,
++        repo_id: &str,
++        proposal_id: &str,
++    ) -> Result<(Repository, PromotionReceiptEvidence), ReceiptError> {
++        let repo = sqlx::query_as::<_, Repository>(queries::GET_REPO)
++            .bind(repo_id)
++            .fetch_optional(&self.pool)
++            .await?
++            .ok_or_else(|| ReceiptError::NotFound(format!("Repository '{}' not found", repo_id)))?;
++
++        let proposal = sqlx::query_as::<_, Proposal>(queries::GET_PROPOSAL)
++            .bind(proposal_id)
++            .bind(repo_id)
++            .fetch_optional(&self.pool)
++            .await?
++            .ok_or_else(|| {
++                ReceiptError::NotFound(format!(
++                    "Proposal '{}' not found in repository '{}'",
++                    proposal_id, repo_id
++                ))
++            })?;
++
++        let configured_gates: Vec<GateConfig> = repo
++            .gate_config
++            .as_deref()
++            .and_then(|raw| serde_json::from_str::<Vec<GateConfig>>(raw).ok())
++            .unwrap_or_default();
++
++        let required_gate_map: HashMap<String, bool> = configured_gates
++            .iter()
++            .map(|g| (g.name.clone(), g.required))
++            .collect();
++        let configured_required_gates = configured_gates.iter().filter(|g| g.required).count();
++
++        let all_promotions = sqlx::query_as::<_, Promotion>(queries::LIST_PROMOTIONS)
++            .bind(repo_id)
++            .fetch_all(&self.pool)
++            .await?;
++
++        let mut matching_promotions = Vec::new();
++        let mut excluding_promotions = Vec::new();
++        for promo in all_promotions {
++            if json_array_contains(&promo.included_proposals, proposal_id) {
++                matching_promotions.push(promo);
++            } else if json_array_contains(&promo.excluded_proposals, proposal_id) {
++                excluding_promotions.push(promo);
++            }
++        }
++
++        let included_sequences: Vec<u64> = matching_promotions
++            .iter()
++            .map(|p| p.to_head_sequence.max(0) as u64)
++            .collect();
++
++        // Find the earliest matching promotion (by to_head_sequence) to load head, snapshot, and op-nodes.
++        let earliest_promo = matching_promotions
++            .iter()
++            .min_by_key(|p| p.to_head_sequence)
++            .cloned();
++
++        let (reached_head, reached_snapshot, operation_graph_nodes) =
++            if let Some(ref promo) = earliest_promo {
++                let head = sqlx::query_as::<_, AetherHead>(queries::GET_HEAD_BY_ID)
++                    .bind(&promo.to_head_id)
++                    .fetch_optional(&self.pool)
++                    .await?;
++                let snapshot = if let Some(ref h) = head {
++                    sqlx::query_as::<_, Snapshot>(queries::GET_SNAPSHOT_BY_ID)
++                        .bind(&h.snapshot_id)
++                        .fetch_optional(&self.pool)
++                        .await?
++                } else {
++                    None
++                };
++                let op_nodes =
++                    sqlx::query_as::<_, OperationGraphNode>(queries::LIST_OP_NODES_BY_PROMOTION)
++                        .bind(repo_id)
++                        .bind(&promo.id)
++                        .fetch_all(&self.pool)
++                        .await?;
++                (head, snapshot, op_nodes)
++            } else {
++                (None, None, Vec::new())
++            };
++
++        let reached_head_is_canonical = match (&reached_head, &repo.head_id) {
++            (Some(h), Some(repo_head_id)) => h.is_canonical && &h.id == repo_head_id,
++            (Some(h), None) => h.is_canonical,
++            (None, _) => false,
++        };
++
++        // Load gate results directly attributed to this proposal, plus any batch gate results
++        // attached to the reached snapshot (deduplicated by GateResult.id).
++        let mut gate_results = sqlx::query_as::<_, GateResult>(queries::LIST_GATES_BY_PROPOSAL)
++            .bind(repo_id)
++            .bind(proposal_id)
++            .fetch_all(&self.pool)
++            .await?;
++
++        if let Some(ref snap) = reached_snapshot {
++            let snap_gates = sqlx::query_as::<_, GateResult>(queries::LIST_GATES_BY_SNAPSHOT)
++                .bind(repo_id)
++                .bind(&snap.id)
++                .fetch_all(&self.pool)
++                .await?;
++            let mut seen_ids: HashSet<String> =
++                gate_results.iter().map(|g| g.id.clone()).collect();
++            for g in snap_gates {
++                if seen_ids.insert(g.id.clone()) {
++                    gate_results.push(g);
++                }
++            }
++        }
++
++        // Load chronological system metric events for this proposal.
++        let metric_events =
++            sqlx::query_as::<_, MetricEventRecord>(queries::LIST_EVENTS_BY_PROPOSAL)
++                .bind(repo_id)
++                .bind(proposal_id)
++                .fetch_all(&self.pool)
++                .await?;
++
++        // Load conflict set (by explicit FK if set, otherwise scan repo conflict sets).
++        let conflict_set = if let Some(ref cs_id) = proposal.conflict_set_id {
++            sqlx::query_as::<_, ConflictSet>(queries::GET_CONFLICT_SET_BY_ID)
++                .bind(cs_id)
++                .bind(repo_id)
++                .fetch_optional(&self.pool)
++                .await?
++        } else {
++            let repo_cs = sqlx::query_as::<_, ConflictSet>(queries::LIST_CONFLICT_SETS_BY_REPO)
++                .bind(repo_id)
++                .fetch_all(&self.pool)
++                .await?;
++            repo_cs
++                .into_iter()
++                .find(|cs| json_array_contains(&cs.proposal_ids, proposal_id))
++        };
++
++        let conflict_state = match &conflict_set {
++            None => ReceiptConflictState::None,
++            Some(cs) if !cs.resolved => ReceiptConflictState::Pending,
++            Some(cs) => match cs.active_choice_id.as_deref() {
++                Some(winner) if winner == proposal_id => ReceiptConflictState::WonBySelf,
++                Some(_) => ReceiptConflictState::WonByOther,
++                None => ReceiptConflictState::Pending,
++            },
++        };
++
++        // Deduplicate gate observations by gate_name (keeping the latest recorded result per gate)
++        // when encoding for fail-closed required-gate counting, matching `PromotionEngine::compute_score`.
++        let mut latest_gate_by_name: HashMap<String, &GateResult> = HashMap::new();
++        let mut gate_name_order: Vec<String> = Vec::new();
++        for g in &gate_results {
++            if !latest_gate_by_name.contains_key(&g.gate_name) {
++                gate_name_order.push(g.gate_name.clone());
++            }
++            latest_gate_by_name.insert(g.gate_name.clone(), g);
++        }
++
++        let gate_codes: Vec<u8> = gate_name_order
++            .iter()
++            .filter_map(|name| latest_gate_by_name.get(name))
++            .map(|g| {
++                // If repo gate_config defines this gate, honor its `required` flag.
++                // If gate_config is empty/unconfigured, default required=true when a gate explicitly
++                // failed/errored on this proposal so fail-closed evidence is never silently dropped.
++                let required = required_gate_map
++                    .get(&g.gate_name)
++                    .copied()
++                    .unwrap_or(configured_gates.is_empty());
++                encode_gate_observation(required, &g.status)
++            })
++            .collect();
++
++        let event_codes: Vec<u8> = metric_events
++            .iter()
++            .map(|ev| encode_metric_event(&ev.event_type, ev.event_reason.as_deref()))
++            .collect();
++
++        let decision_input = ReceiptDecisionInput {
++            proposal_status: proposal_status_str(&proposal.status).to_string(),
++            included_sequences,
++            reached_head_is_canonical,
++            repo_head_sequence: repo.head_sequence.max(0) as u64,
++            base_head_sequence: proposal.base_head_sequence.max(0) as u64,
++            configured_required_gates,
++            gate_codes,
++            event_codes,
++            conflict_state,
++            excluded_from_promotion: !excluding_promotions.is_empty(),
++        };
++
++        let evidence = PromotionReceiptEvidence {
++            proposal,
++            repository_head_id: repo.head_id.clone(),
++            repository_head_sequence: repo.head_sequence,
++            configured_gates,
++            matching_promotions,
++            excluding_promotions,
++            reached_head,
++            reached_snapshot,
++            operation_graph_nodes,
++            gate_results,
++            metric_events,
++            conflict_set,
++            decision_input,
++        };
++
++        Ok((repo, evidence))
++    }
++}
++
++fn json_array_contains(raw_json: &str, needle: &str) -> bool {
++    serde_json::from_str::<Vec<String>>(raw_json)
++        .map(|items| items.iter().any(|item| item == needle))
++        .unwrap_or(false)
++}
++
++fn build_revision(
++    evidence: &PromotionReceiptEvidence,
++    decision: &ReceiptDecisionOutput,
++) -> Option<ReceiptRevision> {
++    let seq = decision.reached_sequence?;
++    let promo = evidence
++        .matching_promotions
++        .iter()
++        .find(|p| p.to_head_sequence.max(0) as u64 == seq)?;
++
++    let snapshot_id = evidence
++        .reached_head
++        .as_ref()
++        .map(|h| h.snapshot_id.clone())
++        .or_else(|| evidence.reached_snapshot.as_ref().map(|s| s.id.clone()))
++        .unwrap_or_default();
++
++    let content_hash = evidence
++        .reached_snapshot
++        .as_ref()
++        .map(|s| s.content_hash.clone())
++        .unwrap_or_default();
++
++    Some(ReceiptRevision {
++        head_sequence: promo.to_head_sequence,
++        head_id: promo.to_head_id.clone(),
++        snapshot_id,
++        content_hash,
++        promotion_id: promo.id.clone(),
++        is_canonical_head: decision.is_canonical_head,
++        promoted_at: evidence.proposal.promoted_at.or(Some(promo.created_at)),
++    })
++}
++
++fn format_summary(
++    decision: &ReceiptDecisionOutput,
++    revision: Option<&ReceiptRevision>,
++    evidence: &PromotionReceiptEvidence,
++    repo_head_seq: i64,
++    base_head_seq: i64,
++) -> String {
++    match decision.reason {
++        ReceiptReason::PromotedToCanonical => {
++            if let Some(rev) = revision {
++                format!(
++                    "Promoted: change reached current canonical revision {} (head {}, promotion {}).",
++                    rev.head_sequence, rev.head_id, rev.promotion_id
++                )
++            } else {
++                "Promoted to current canonical head.".to_string()
++            }
++        }
++        ReceiptReason::PromotedEarlierRevision => {
++            if let Some(rev) = revision {
++                format!(
++                    "Promoted: change reached revision {} (head {}, promotion {}); canonical head is now at revision {}.",
++                    rev.head_sequence, rev.head_id, rev.promotion_id, repo_head_seq
++                )
++            } else {
++                "Promoted at an earlier canonical revision.".to_string()
++            }
++        }
++        ReceiptReason::RequiredGateFailed => {
++            let failed_names: Vec<&str> = evidence
++                .gate_results
++                .iter()
++                .filter(|g| g.status == models::entities::GateStatus::Fail)
++                .map(|g| g.gate_name.as_str())
++                .collect();
++            if failed_names.is_empty() {
++                "Not promoted: required verification gate failed.".to_string()
++            } else {
++                format!(
++                    "Not promoted: required verification gate(s) failed ({}).",
++                    failed_names.join(", ")
++                )
++            }
++        }
++        ReceiptReason::RequiredGateErrored => {
++            let err_names: Vec<&str> = evidence
++                .gate_results
++                .iter()
++                .filter(|g| g.status == models::entities::GateStatus::Error)
++                .map(|g| g.gate_name.as_str())
++                .collect();
++            if err_names.is_empty() {
++                "Not promoted: required verification gate errored or timed out.".to_string()
++            } else {
++                format!(
++                    "Not promoted: required verification gate(s) errored ({}).",
++                    err_names.join(", ")
++                )
++            }
++        }
++        ReceiptReason::RequiredGateMissing => {
++            "Not promoted: one or more required verification gates are missing or incomplete."
++                .to_string()
++        }
++        ReceiptReason::ApplyFailed => {
++            let detail = evidence
++                .metric_events
++                .iter()
++                .rev()
++                .filter_map(|e| e.event_reason.as_deref())
++                .find(|r| {
++                    let lower = r.to_ascii_lowercase();
++                    lower.contains("apply") || lower.contains("patch") || lower.contains("diff")
++                });
++            if let Some(d) = detail {
++                format!("Not promoted: failed to apply change ({}).", d)
++            } else {
++                "Not promoted: failed to apply change during orchestration.".to_string()
++            }
++        }
++        ReceiptReason::SupersededByConflictWinner => {
++            if let Some(winner) = evidence
++                .conflict_set
++                .as_ref()
++                .and_then(|cs| cs.active_choice_id.as_deref())
++            {
++                format!(
++                    "Not promoted: superseded in conflict set by winning proposal {}.",
++                    winner
++                )
++            } else {
++                "Not promoted: superseded by a winning proposal in a conflict set.".to_string()
++            }
++        }
++        ReceiptReason::SupersededBySpatialOverlap => {
++            "Not promoted: superseded due to spatial or symbol overlap with a higher-priority proposal."
++                .to_string()
++        }
++        ReceiptReason::SupersededOther => {
++            "Not promoted: proposal was superseded by another change.".to_string()
++        }
++        ReceiptReason::Quarantined => {
++            "Not promoted: proposal was quarantined.".to_string()
++        }
++        ReceiptReason::ExcludedFromPromotion => {
++            "Not promoted: proposal was excluded from promotion evaluation.".to_string()
++        }
++        ReceiptReason::RejectedOther => {
++            let detail = evidence
++                .metric_events
++                .iter()
++                .rev()
++                .find_map(|e| e.event_reason.as_deref());
++            if let Some(d) = detail {
++                format!("Not promoted: proposal was rejected ({}).", d)
++            } else {
++                "Not promoted: proposal was rejected.".to_string()
++            }
++        }
++        ReceiptReason::PendingStaleBase => format!(
++            "In progress: proposal is still pending evaluation (based on revision {}, current canonical head is revision {}).",
++            base_head_seq, repo_head_seq
++        ),
++        ReceiptReason::PendingEvaluation => {
++            "In progress: proposal is pending promotion evaluation.".to_string()
++        }
++        ReceiptReason::Evaluating => {
++            "In progress: proposal is currently being evaluated for promotion.".to_string()
++        }
++        ReceiptReason::Ingested => {
++            "In progress: proposal has been ingested and is awaiting evaluation.".to_string()
++        }
++        ReceiptReason::MissingPromotionRecord => {
++            "Indeterminate: proposal status is PROMOTED, but no committed promotion record links it to a revision."
++                .to_string()
++        }
++    }
++}
++
++#[cfg(all(test, feature = "db-sqlite", not(feature = "db-postgres")))]
++mod sqlite_tests {
++    use super::*;
++    use chrono::Utc;
++    use sqlx::sqlite::SqlitePoolOptions;
++
++    async fn setup_test_pool() -> db::Pool {
++        let pool = SqlitePoolOptions::new()
++            .max_connections(1)
++            .connect("sqlite::memory:")
++            .await
++            .expect("create in-memory sqlite pool");
++
++        let statements = [
++            "CREATE TABLE aether_repositories (
++                id TEXT PRIMARY KEY,
++                name TEXT NOT NULL,
++                description TEXT,
++                head_id TEXT,
++                head_sequence INTEGER NOT NULL DEFAULT 0,
++                gate_config TEXT,
++                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
++                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
++                max_alternatives_per_conflict INTEGER NOT NULL DEFAULT 5,
++                auto_promote BOOLEAN NOT NULL DEFAULT 1,
++                crdt_enabled BOOLEAN NOT NULL DEFAULT 0
++            )",
++            "CREATE TABLE aether_proposals (
++                id TEXT PRIMARY KEY,
++                repo_id TEXT NOT NULL REFERENCES aether_repositories(id),
++                agent_id TEXT NOT NULL,
++                task_id TEXT,
++                source TEXT NOT NULL,
++                source_run_id TEXT,
++                source_task_id TEXT,
++                source_agent_id TEXT,
++                source_attempt_id TEXT,
++                intent_type TEXT,
++                base_head_id TEXT,
++                base_head_sequence INTEGER NOT NULL DEFAULT 0,
++                change_type TEXT NOT NULL DEFAULT 'unified_diff',
++                change_content TEXT NOT NULL,
++                affected_paths TEXT NOT NULL DEFAULT '[]',
++                affected_symbols TEXT,
++                risk_tier INTEGER NOT NULL DEFAULT 1,
++                confidence_score REAL NOT NULL DEFAULT 0.5,
++                model_id TEXT,
++                calibration_profile TEXT,
++                rationale TEXT,
++                dependencies TEXT NOT NULL DEFAULT '[]',
++                requires_tests BOOLEAN NOT NULL DEFAULT 1,
++                requires_security_scan BOOLEAN NOT NULL DEFAULT 0,
++                status TEXT NOT NULL DEFAULT 'PENDING',
++                conflict_set_id TEXT,
++                submitted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
++                evaluated_at DATETIME,
++                promoted_at DATETIME,
++                idempotency_key TEXT UNIQUE
++            )",
++            "CREATE TABLE aether_conflict_sets (
++                id TEXT PRIMARY KEY,
++                repo_id TEXT NOT NULL REFERENCES aether_repositories(id),
++                path TEXT NOT NULL,
++                region_type TEXT NOT NULL DEFAULT 'text_range',
++                start_line INTEGER,
++                end_line INTEGER,
++                symbol_name TEXT,
++                proposal_ids TEXT NOT NULL DEFAULT '[]',
++                active_choice_id TEXT,
++                resolved BOOLEAN NOT NULL DEFAULT 0,
++                resolved_at DATETIME,
++                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
++            )",
++            "CREATE TABLE aether_snapshots (
++                id TEXT PRIMARY KEY,
++                repo_id TEXT NOT NULL REFERENCES aether_repositories(id),
++                head_sequence INTEGER NOT NULL,
++                included_proposals TEXT NOT NULL DEFAULT '[]',
++                content_hash TEXT NOT NULL,
++                storage_path TEXT,
++                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
++                created_by TEXT,
++                file_count INTEGER NOT NULL DEFAULT 0,
++                total_bytes INTEGER NOT NULL DEFAULT 0
++            )",
++            "CREATE TABLE aether_gate_results (
++                id TEXT PRIMARY KEY,
++                repo_id TEXT NOT NULL REFERENCES aether_repositories(id),
++                snapshot_id TEXT NOT NULL REFERENCES aether_snapshots(id),
++                proposal_id TEXT,
++                gate_name TEXT NOT NULL,
++                gate_command TEXT,
++                status TEXT NOT NULL DEFAULT 'PENDING',
++                exit_code INTEGER,
++                stdout TEXT,
++                stderr TEXT,
++                duration_ms INTEGER,
++                tests_passed INTEGER,
++                tests_failed INTEGER,
++                coverage_pct REAL,
++                started_at DATETIME,
++                completed_at DATETIME
++            )",
++            "CREATE TABLE aether_promotions (
++                id TEXT PRIMARY KEY,
++                repo_id TEXT NOT NULL REFERENCES aether_repositories(id),
++                from_head_id TEXT,
++                from_head_sequence INTEGER NOT NULL DEFAULT 0,
++                to_head_id TEXT NOT NULL,
++                to_head_sequence INTEGER NOT NULL,
++                included_proposals TEXT NOT NULL DEFAULT '[]',
++                excluded_proposals TEXT NOT NULL DEFAULT '[]',
++                evidence TEXT NOT NULL DEFAULT '{}',
++                policy_score REAL NOT NULL DEFAULT 1.0,
++                confidence_score REAL NOT NULL DEFAULT 0.5,
++                final_score REAL NOT NULL DEFAULT 0.5,
++                decision_rationale TEXT,
++                triggered_by TEXT NOT NULL DEFAULT 'auto',
++                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
++            )",
++            "CREATE TABLE aether_operation_graph_nodes (
++                id TEXT PRIMARY KEY,
++                repo_id TEXT NOT NULL REFERENCES aether_repositories(id),
++                promotion_id TEXT NOT NULL REFERENCES aether_promotions(id),
++                parent_node_id TEXT,
++                parent_head_id TEXT,
++                parent_head_sequence INTEGER NOT NULL DEFAULT 0,
++                to_head_id TEXT,
++                to_head_sequence INTEGER NOT NULL DEFAULT 0,
++                snapshot_id TEXT NOT NULL REFERENCES aether_snapshots(id),
++                operation_type TEXT NOT NULL DEFAULT 'promotion',
++                node_hash TEXT NOT NULL,
++                payload_sha256 TEXT NOT NULL,
++                parent_ref TEXT,
++                replay_from_hash TEXT,
++                replay_to_hash TEXT,
++                replay_gate_vector TEXT NOT NULL DEFAULT '',
++                included_proposals TEXT NOT NULL DEFAULT '[]',
++                excluded_proposals TEXT NOT NULL DEFAULT '[]',
++                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
++            )",
++            "CREATE TABLE aether_system_metric_events (
++                id TEXT PRIMARY KEY,
++                repo_id TEXT REFERENCES aether_repositories(id),
++                proposal_id TEXT REFERENCES aether_proposals(id),
++                event_type TEXT NOT NULL,
++                event_reason TEXT,
++                path TEXT,
++                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
++            )",
++            "CREATE TABLE aether_heads (
++                id TEXT PRIMARY KEY,
++                repo_id TEXT NOT NULL REFERENCES aether_repositories(id),
++                sequence INTEGER NOT NULL,
++                snapshot_id TEXT NOT NULL REFERENCES aether_snapshots(id),
++                promotion_id TEXT REFERENCES aether_promotions(id),
++                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
++                is_canonical BOOLEAN NOT NULL DEFAULT 1
++            )",
++        ];
++
++        for stmt in statements {
++            sqlx::query(stmt)
++                .execute(&pool)
++                .await
++                .expect("execute test DDL");
++        }
++        pool
++    }
++
++    async fn insert_repo(
++        pool: &db::Pool,
++        repo_id: &str,
++        head_id: Option<&str>,
++        head_seq: i64,
++        gate_config: Option<&str>,
++    ) {
++        let now = Utc::now();
++        sqlx::query(
++            "INSERT INTO aether_repositories (id, name, head_id, head_sequence, gate_config, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
++        )
++        .bind(repo_id)
++        .bind("test-repo")
++        .bind(head_id)
++        .bind(head_seq)
++        .bind(gate_config)
++        .bind(now)
++        .bind(now)
++        .execute(pool)
++        .await
++        .unwrap();
++    }
++
++    async fn insert_proposal(
++        pool: &db::Pool,
++        prop_id: &str,
++        repo_id: &str,
++        status: &str,
++        base_seq: i64,
++        conflict_set_id: Option<&str>,
++    ) {
++        let now = Utc::now();
++        let promoted_at = if status == "PROMOTED" {
++            Some(now)
++        } else {
++            None
++        };
++        sqlx::query(
++            "INSERT INTO aether_proposals (id, repo_id, agent_id, source, base_head_sequence, change_type, change_content, affected_paths, status, conflict_set_id, submitted_at, promoted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++        )
++        .bind(prop_id)
++        .bind(repo_id)
++        .bind("agent_1")
++        .bind("manual")
++        .bind(base_seq)
++        .bind("full_file")
++        .bind("print('ok')")
++        .bind("[\"main.py\"]")
++        .bind(status)
++        .bind(conflict_set_id)
++        .bind(now)
++        .bind(promoted_at)
++        .execute(pool)
++        .await
++        .unwrap();
++    }
++
++    #[tokio::test]
++    async fn test_promoted_canonical_and_earlier_revisions_with_batch_gates() {
++        let pool = setup_test_pool().await;
++        let now = Utc::now();
++        let gates_cfg = r#"[{"name":"unit_tests","command":"pytest","required":true}]"#;
++        insert_repo(&pool, "repo_1", Some("head_2"), 2, Some(gates_cfg)).await;
++        insert_proposal(&pool, "prop_1", "repo_1", "PROMOTED", 0, None).await;
++        insert_proposal(&pool, "prop_2", "repo_1", "PROMOTED", 1, None).await;
++
++        // Revision 1 (earlier)
++        sqlx::query("INSERT INTO aether_snapshots (id, repo_id, head_sequence, included_proposals, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
++            .bind("snap_1").bind("repo_1").bind(1i64).bind("[\"prop_1\"]").bind("hash_1").bind(now)
++            .execute(&pool).await.unwrap();
++        sqlx::query("INSERT INTO aether_promotions (id, repo_id, from_head_sequence, to_head_id, to_head_sequence, included_proposals, excluded_proposals, evidence, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
++            .bind("prom_1").bind("repo_1").bind(0i64).bind("head_1").bind(1i64).bind("[\"prop_1\"]").bind("[]").bind("{\"unit_tests\":\"PASS\"}").bind(now)
++            .execute(&pool).await.unwrap();
++        sqlx::query("INSERT INTO aether_heads (id, repo_id, sequence, snapshot_id, promotion_id, created_at, is_canonical) VALUES (?, ?, ?, ?, ?, ?, ?)")
++            .bind("head_1").bind("repo_1").bind(1i64).bind("snap_1").bind("prom_1").bind(now).bind(true)
++            .execute(&pool).await.unwrap();
++        // Batch-style gate result (proposal_id IS NULL, linked via snapshot_id)
++        sqlx::query("INSERT INTO aether_gate_results (id, repo_id, snapshot_id, proposal_id, gate_name, status, exit_code, stdout) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
++            .bind("gres_1").bind("repo_1").bind("snap_1").bind(Option::<String>::None).bind("unit_tests").bind("PASS").bind(0i64).bind("all passed")
++            .execute(&pool).await.unwrap();
++
++        // Revision 2 (current canonical)
++        sqlx::query("INSERT INTO aether_snapshots (id, repo_id, head_sequence, included_proposals, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
++            .bind("snap_2").bind("repo_1").bind(2i64).bind("[\"prop_2\"]").bind("hash_2").bind(now)
++            .execute(&pool).await.unwrap();
++        sqlx::query("INSERT INTO aether_promotions (id, repo_id, from_head_id, from_head_sequence, to_head_id, to_head_sequence, included_proposals, excluded_proposals, evidence, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
++            .bind("prom_2").bind("repo_1").bind("head_1").bind(1i64).bind("head_2").bind(2i64).bind("[\"prop_2\"]").bind("[]").bind("{\"unit_tests\":\"PASS\"}").bind(now)
++            .execute(&pool).await.unwrap();
++        sqlx::query("INSERT INTO aether_heads (id, repo_id, sequence, snapshot_id, promotion_id, created_at, is_canonical) VALUES (?, ?, ?, ?, ?, ?, ?)")
++            .bind("head_2").bind("repo_1").bind(2i64).bind("snap_2").bind("prom_2").bind(now).bind(true)
++            .execute(&pool).await.unwrap();
++        sqlx::query("INSERT INTO aether_gate_results (id, repo_id, snapshot_id, proposal_id, gate_name, status, exit_code, stdout) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
++            .bind("gres_2").bind("repo_1").bind("snap_2").bind("prop_2").bind("unit_tests").bind("PASS").bind(0i64).bind("all passed 2")
++            .execute(&pool).await.unwrap();
++
++        let svc = ReceiptService::new(pool);
++
++        // Short receipt for prop_2 (canonical)
++        let r2 = svc.get_receipt("repo_1", "prop_2", false).await.unwrap();
++        assert!(r2.made_it_in);
++        assert_eq!(r2.verdict, ReceiptVerdict::Promoted);
++        assert_eq!(r2.reason_code, ReceiptReason::PromotedToCanonical);
++        assert!(r2.full_evidence.is_none());
++        let rev2 = r2.revision.as_ref().unwrap();
++        assert_eq!(rev2.head_sequence, 2);
++        assert_eq!(rev2.head_id, "head_2");
++        assert_eq!(rev2.snapshot_id, "snap_2");
++        assert_eq!(rev2.content_hash, "hash_2");
++        assert!(rev2.is_canonical_head);
++
++        // Full-evidence receipt for prop_1 (earlier revision + batch gate attribution)
++        let r1 = svc.get_receipt("repo_1", "prop_1", true).await.unwrap();
++        assert!(r1.made_it_in);
++        assert_eq!(r1.verdict, ReceiptVerdict::Promoted);
++        assert_eq!(r1.reason_code, ReceiptReason::PromotedEarlierRevision);
++        let rev1 = r1.revision.as_ref().unwrap();
++        assert_eq!(rev1.head_sequence, 1);
++        assert!(!rev1.is_canonical_head);
++        assert_eq!(r1.evidence_summary.gate_count, 1);
++        assert_eq!(r1.evidence_summary.required_gates_passed, 1);
++        let ev1 = r1.full_evidence.as_ref().unwrap();
++        assert_eq!(ev1.gate_results.len(), 1);
++        assert_eq!(ev1.gate_results[0].stdout.as_deref(), Some("all passed"));
++    }
++
++    #[tokio::test]
++    async fn test_sqlite_pending_after_gate_failure_and_uppercase_events() {
++        let pool = setup_test_pool().await;
++        let now = Utc::now();
++        let gates_cfg = r#"[{"name":"lint","command":"ruff","required":true}]"#;
++        insert_repo(&pool, "repo_2", None, 0, Some(gates_cfg)).await;
++
++        // Proposal 1: SQLite leaves status=PENDING after required gate failed
++        insert_proposal(&pool, "prop_gate_fail", "repo_2", "PENDING", 0, None).await;
++        sqlx::query("INSERT INTO aether_snapshots (id, repo_id, head_sequence, included_proposals, content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?)")
++            .bind("snap_fail").bind("repo_2").bind(1i64).bind("[\"prop_gate_fail\"]").bind("hash_f").bind(now)
++            .execute(&pool).await.unwrap();
++        sqlx::query("INSERT INTO aether_gate_results (id, repo_id, snapshot_id, proposal_id, gate_name, status, exit_code, stderr) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
++            .bind("gres_fail").bind("repo_2").bind("snap_fail").bind("prop_gate_fail").bind("lint").bind("FAIL").bind(1i64).bind("E501 line too long")
++            .execute(&pool).await.unwrap();
++
++        // Proposal 2: REJECTED with uppercase STATUS_REJECTED event for apply failure
++        insert_proposal(&pool, "prop_apply_fail", "repo_2", "REJECTED", 0, None).await;
++        sqlx::query("INSERT INTO aether_system_metric_events (id, repo_id, proposal_id, event_type, event_reason, created_at) VALUES (?, ?, ?, ?, ?, ?)")
++            .bind("evt_1").bind("repo_2").bind("prop_apply_fail").bind("STATUS_REJECTED").bind("sequential_degradation_apply_failed: hunk mismatch").bind(now)
++            .execute(&pool).await.unwrap();
++
++        // Proposal 3: SUPERSEDED by spatial overlap
++        insert_proposal(&pool, "prop_overlap", "repo_2", "SUPERSEDED", 0, None).await;
++        sqlx::query("INSERT INTO aether_system_metric_events (id, repo_id, proposal_id, event_type, event_reason, created_at) VALUES (?, ?, ?, ?, ?, ?)")
++            .bind("evt_2").bind("repo_2").bind("prop_overlap").bind("STATUS_SUPERSEDED").bind("spatial_batching_exclusion").bind(now)
++            .execute(&pool).await.unwrap();
++
++        // Proposal 4: SUPERSEDED in conflict set by winner
++        sqlx::query("INSERT INTO aether_conflict_sets (id, repo_id, path, proposal_ids, active_choice_id, resolved, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
++            .bind("cs_1").bind("repo_2").bind("main.py").bind("[\"prop_winner\",\"prop_loser\"]").bind("prop_winner").bind(true).bind(now)
++            .execute(&pool).await.unwrap();
++        insert_proposal(&pool, "prop_loser", "repo_2", "SUPERSEDED", 0, Some("cs_1")).await;
++
++        // Proposal 5: Inconsistent PROMOTED with no promotion record
++        insert_proposal(&pool, "prop_missing_prom", "repo_2", "PROMOTED", 0, None).await;
++
++        let svc = ReceiptService::new(pool);
++
++        let rf = svc.get_receipt("repo_2", "prop_gate_fail", true).await.unwrap();
++        assert!(!rf.made_it_in);
++        assert_eq!(rf.verdict, ReceiptVerdict::NotPromoted);
++        assert_eq!(rf.reason_code, ReceiptReason::RequiredGateFailed);
++        assert!(rf.revision.is_none());
++        assert!(rf.summary.contains("lint"));
++        assert_eq!(
++            rf.full_evidence.unwrap().gate_results[0].stderr.as_deref(),
++            Some("E501 line too long")
++        );
++
++        let ra = svc.get_receipt("repo_2", "prop_apply_fail", false).await.unwrap();
++        assert!(!ra.made_it_in);
++        assert_eq!(ra.verdict, ReceiptVerdict::NotPromoted);
++        assert_eq!(ra.reason_code, ReceiptReason::ApplyFailed);
++        assert!(ra.summary.contains("hunk mismatch"));
++
++        let ro = svc.get_receipt("repo_2", "prop_overlap", false).await.unwrap();
++        assert!(!ro.made_it_in);
++        assert_eq!(ro.verdict, ReceiptVerdict::NotPromoted);
++        assert_eq!(ro.reason_code, ReceiptReason::SupersededBySpatialOverlap);
++
++        let rc = svc.get_receipt("repo_2", "prop_loser", true).await.unwrap();
++        assert!(!rc.made_it_in);
++        assert_eq!(rc.verdict, ReceiptVerdict::NotPromoted);
++        assert_eq!(rc.reason_code, ReceiptReason::SupersededByConflictWinner);
++        assert!(rc.summary.contains("prop_winner"));
++        assert!(rc.full_evidence.unwrap().conflict_set.is_some());
++
++        let rm = svc.get_receipt("repo_2", "prop_missing_prom", false).await.unwrap();
++        assert!(!rm.made_it_in);
++        assert_eq!(rm.verdict, ReceiptVerdict::Indeterminate);
++        assert_eq!(rm.reason_code, ReceiptReason::MissingPromotionRecord);
++        assert!(rm.revision.is_none());
++
++        let missing = svc.get_receipt("repo_2", "does_not_exist", false).await;
++        assert!(matches!(missing, Err(ReceiptError::NotFound(_))));
++    }
++}
+diff --git a/aether-rs/rattle/receipt_decision/BUILD.bazel b/aether-rs/rattle/receipt_decision/BUILD.bazel
+new file mode 100644
+index 0000000000000000000000000000000000000000..5cd9aa5607cd2cf0f5d9f614fe685a6511ecc4e9
+--- /dev/null
++++ b/aether-rs/rattle/receipt_decision/BUILD.bazel
+@@ -0,0 +1,6 @@
++load("@rattle//bazel:rules.bzl", "rattle_library")
++
++rattle_library(
++    name = "receipt_decision",
++    deps = ["@rattle//library/std"],
++)
+diff --git a/aether-rs/rattle/receipt_decision/proofs/Invariants.antt b/aether-rs/rattle/receipt_decision/proofs/Invariants.antt
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc4458a0ff7198e2fa72f637d63874c9dbb3694b
+--- /dev/null
++++ b/aether-rs/rattle/receipt_decision/proofs/Invariants.antt
+@@ -0,0 +1,37 @@
++from RattleGenerated.Prelude use ThisTarget
++mod invariants ⦃this_target : ThisTarget⦄ where
++
++from Rattle.receipt_decision.crate.given use
++    earliest_revision-given, summarize_events-given, summarize_gates-given
++from Rattle.receipt_decision.specs use
++    earliest_go, earliest_revision, events_go, gates_go, summarize_events, summarize_gates
++from Prim.Native.Nat use suc, zero
++from RattleGenerated.Prelude use
++    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
++    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
++    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
++
++abbrev pub summarize_gates {𝓁} : summarize_gates-given {𝓁, _}
++summarize_gates = record {
++  loop-g = λ now.
++    (gates_go (now.passed, now.reqpass, now.reqfail, now.reqerr) now.g-iterator
++      ≡ summarize_gates now.gates.now)
++    × (now.passed + length now.g-iterator ≤ length now.gates.now)
++    × (now.reqpass + length now.g-iterator ≤ length now.gates.now)
++    × (now.reqfail + length now.g-iterator ≤ length now.gates.now)
++    × (now.reqerr + length now.g-iterator ≤ length now.gates.now);
++}
++
++abbrev pub earliest_revision {𝓁} : earliest_revision-given {𝓁, _}
++earliest_revision = record {
++  loop-seq = λ now.
++    earliest_go now.best now.seq-iterator ≡ earliest_revision now.seqs.now;
++}
++
++abbrev pub summarize_events {𝓁} : summarize_events-given {𝓁, _}
++summarize_events = record {
++  loop-ev = λ now.
++    (events_go (now.cause, now.count, now.fallback) now.ev-iterator
++      ≡ summarize_events now.events.now)
++    × (now.count + length now.ev-iterator ≤ length now.events.now);
++}
+diff --git a/aether-rs/rattle/receipt_decision/proofs/Lib.antt b/aether-rs/rattle/receipt_decision/proofs/Lib.antt
+new file mode 100644
+index 0000000000000000000000000000000000000000..2af21e4f4b7b807a57585fa7f1f0441699ddcb35
+--- /dev/null
++++ b/aether-rs/rattle/receipt_decision/proofs/Lib.antt
+@@ -0,0 +1,306 @@
++from RattleGenerated.Prelude use ThisTarget
++mod proofs ⦃this_target : ThisTarget⦄ where
++
++from Rattle.core.specs.Lemmas.Auto use auto
++from Rattle.receipt_decision.specs use
++    cause_valid_b, classify_gate_failure, classify_pending_after_conflict,
++    classify_pending_no_gate_block, classify_pending_outcome, classify_rejected_fallback,
++    classify_rejected_reason, classify_superseded_from_event, classify_superseded_reason,
++    decide_receipt, decide_receipt_from_evidence, earliest_go, earliest_revision, ev_step,
++    events_go, gate_step, gates_go, is_some, opt_min, reason_consistent, summarize_events,
++    summarize_gates
++from Rattle.receipt_decision.types use
++    ConflictNone, ConflictPending, ConflictState, ConflictWonByOther, ConflictWonBySelf,
++    GateVerdict, GatesErrored, GatesFailed, GatesMissing, GatesOk,
++    PropEvaluating, PropIngested, PropPending, PropPromoted, PropQuarantined, PropRejected,
++    PropSuperseded, ProposalState,
++    ReasonApplyFailed, ReasonEvaluating, ReasonExcludedFromPromotion, ReasonIngested,
++    ReasonMissingPromotionRecord, ReasonPendingEvaluation, ReasonPendingStaleBase,
++    ReasonPromotedCanonical, ReasonPromotedEarlier, ReasonQuarantined, ReasonRejectedOther,
++    ReasonRequiredGateErrored, ReasonRequiredGateFailed, ReasonRequiredGateMissing,
++    ReasonSupersededByConflictWinner, ReasonSupersededBySpatialOverlap, ReasonSupersededOther,
++    ReceiptReason, ReceiptVerdict,
++    VerdictInProgress, VerdictIndeterminate, VerdictNotPromoted, VerdictPromoted
++from Prim.Native.Nat use suc, zero
++from RattleGenerated.Prelude use
++    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
++    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
++    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
++from Rattle.core.specs.Lemmas.Unsafe.Elements use
++    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
++    swap_permutes, take_next
++from native.List use
++    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
++from std.List use Perm, append-nil, append_assoc, map, reverse
++use std.List.Perm
++from std.Path use ap, subst, sym, ◌∙◌
++
++-- ============================================================================
++-- 1. Fail-closed gate verdict characterization
++-- ============================================================================
++
++pub thm-gate-verdict-ok-iff :
++  (cfg rp rf re : ℕ) →
++  (classify_gate_failure cfg rp rf re ≡ GatesOk)
++    ↔ ((rf ≡ 0) × (re ≡ 0) × (cfg ≤ rp))
++thm-gate-verdict-ok-iff cfg rp rf re =
++  (λ h. (grind h, grind h, grind h), λ h. grind (h.0, h.1, h.2))
++
++-- ============================================================================
++-- 2. Gate aggregation bounds and soundness
++-- ============================================================================
++
++pub thm-gates-go-passed-bound :
++  (acc : ℕ × ℕ × ℕ × ℕ) (xs : List ℕ) →
++  (gates_go acc xs).0 ≤ acc.0 + length xs
++thm-gates-go-passed-bound acc [] = grind lengths
++thm-gates-go-passed-bound acc (g ∷ xs) =
++  grind (lengths, thm-gates-go-passed-bound (gate_step acc g) xs)
++
++pub thm-gates-go-req-le-passed :
++  (acc : ℕ × ℕ × ℕ × ℕ) (xs : List ℕ) →
++  acc.1 ≤ acc.0 →
++  (gates_go acc xs).1 ≤ (gates_go acc xs).0
++thm-gates-go-req-le-passed acc [] h = h
++thm-gates-go-req-le-passed acc (g ∷ xs) h =
++  thm-gates-go-req-le-passed (gate_step acc g) xs (grind h)
++
++pub thm-gates-go-req-sum-bound :
++  (acc : ℕ × ℕ × ℕ × ℕ) (xs : List ℕ) →
++  (gates_go acc xs).1 + (gates_go acc xs).2 + (gates_go acc xs).3
++    ≤ acc.1 + acc.2 + acc.3 + length xs
++thm-gates-go-req-sum-bound acc [] = grind lengths
++thm-gates-go-req-sum-bound acc (g ∷ xs) =
++  grind (lengths, thm-gates-go-req-sum-bound (gate_step acc g) xs)
++
++pub thm-gates-go-req-fail-mono :
++  (acc : ℕ × ℕ × ℕ × ℕ) (xs : List ℕ) →
++  acc.2 ≤ (gates_go acc xs).2
++thm-gates-go-req-fail-mono acc [] = omega
++thm-gates-go-req-fail-mono acc (g ∷ xs) =
++  grind (thm-gates-go-req-fail-mono (gate_step acc g) xs)
++
++pub thm-gates-go-has-fail :
++  (acc : ℕ × ℕ × ℕ × ℕ) (xs : List ℕ) (i : ℕ) →
++  get_elem? xs i ≡ Some 13 →
++  0 < (gates_go acc xs).2
++thm-gates-go-has-fail acc [] i h = grind (elements, at_bound, lengths, h)
++thm-gates-go-has-fail acc (g ∷ xs) zero h =
++  grind (elements, at_front, h, thm-gates-go-req-fail-mono (gate_step acc g) xs)
++thm-gates-go-has-fail acc (g ∷ xs) (suc i) h =
++  thm-gates-go-has-fail (gate_step acc g) xs i (grind (elements, at_back, h))
++
++pub thm-gates-go-zero-fail-no-13 :
++  (acc : ℕ × ℕ × ℕ × ℕ) (xs : List ℕ) (i : ℕ) →
++  (gates_go acc xs).2 ≡ 0 →
++  get_elem? xs i ≢ Some 13
++thm-gates-go-zero-fail-no-13 acc xs i hz h13 =
++  grind (hz, thm-gates-go-has-fail acc xs i h13)
++
++pub thm-summarize-gates-bounds :
++  (xs : List ℕ) →
++  ((summarize_gates xs).0 ≤ length xs)
++    × ((summarize_gates xs).1 ≤ (summarize_gates xs).0)
++    × ((summarize_gates xs).1 + (summarize_gates xs).2 + (summarize_gates xs).3 ≤ length xs)
++thm-summarize-gates-bounds xs =
++  (grind (thm-gates-go-passed-bound (0, 0, 0, 0) xs),
++   thm-gates-go-req-le-passed (0, 0, 0, 0) xs omega,
++   grind (thm-gates-go-req-sum-bound (0, 0, 0, 0) xs))
++
++-- ============================================================================
++-- 3. Earliest revision completeness, minimality, and no-fabrication
++-- ============================================================================
++
++pub thm-earliest-go-some-le :
++  (cur : ℕ) (xs : List ℕ) →
++  (m : ℕ) × (earliest_go (Some cur) xs ≡ Some m) × (m ≤ cur)
++thm-earliest-go-some-le cur [] = (cur, refl, omega)
++thm-earliest-go-some-le cur (x ∷ xs) =
++  let ih = thm-earliest-go-some-le (cond (ltb x cur) x cur) xs in
++  (ih.0, ih.1, grind ih.2)
++
++pub thm-earliest-none-means-nil :
++  (xs : List ℕ) → earliest_revision xs ≡ None → xs ≡ []
++thm-earliest-none-means-nil [] _ = refl
++thm-earliest-none-means-nil (x ∷ xs) h =
++  let w = thm-earliest-go-some-le x xs in
++  grind (h, w.1)
++
++pub thm-earliest-go-le-all :
++  (acc : Option ℕ) (xs : List ℕ) (m i v : ℕ) →
++  earliest_go acc xs ≡ Some m →
++  get_elem? xs i ≡ Some v →
++  m ≤ v
++thm-earliest-go-le-all acc [] m i v _ hv = grind (elements, at_bound, lengths, hv)
++thm-earliest-go-le-all None (x ∷ xs) m zero v hm hv =
++  let w = thm-earliest-go-some-le x xs in
++  grind (elements, at_front, hm, hv, w.1, w.2)
++thm-earliest-go-le-all (Some cur) (x ∷ xs) m zero v hm hv =
++  let w = thm-earliest-go-some-le (cond (ltb x cur) x cur) xs in
++  grind (elements, at_front, hm, hv, w.1, w.2)
++thm-earliest-go-le-all acc (x ∷ xs) m (suc i) v hm hv =
++  thm-earliest-go-le-all (opt_min acc x) xs m i v hm (grind (elements, at_back, hv))
++
++pub thm-earliest-revision-le-all :
++  (xs : List ℕ) (m i v : ℕ) →
++  earliest_revision xs ≡ Some m →
++  get_elem? xs i ≡ Some v →
++  m ≤ v
++thm-earliest-revision-le-all xs m i v hm hv =
++  thm-earliest-go-le-all None xs m i v hm hv
++
++pub lem-cond-split :
++  (b : Bool) (m x cur : ℕ) (xs : List ℕ) →
++  m ≡ cond b x cur →
++  (m ≡ cur) ⊎ ((i : ℕ) × (get_elem? (x ∷ xs) i ≡ Some m))
++lem-cond-split true m x cur xs eq = inr (0, grind (elements, at_front, eq))
++lem-cond-split false m x cur xs eq = inl eq
++
++pub thm-earliest-go-some-member :
++  (cur : ℕ) (xs : List ℕ) (m : ℕ) →
++  earliest_go (Some cur) xs ≡ Some m →
++  (m ≡ cur) ⊎ ((i : ℕ) × (get_elem? xs i ≡ Some m))
++thm-earliest-go-some-member cur [] m hm = inl (grind hm)
++thm-earliest-go-some-member cur (x ∷ xs) m hm =
++  elim (thm-earliest-go-some-member (cond (ltb x cur) x cur) xs m hm) [ inl eq ↦ lem-cond-split (ltb x cur) m x cur xs eq | inr idx ↦ inr (suc idx.0, grind (elements, at_back, idx.1)) ]
++
++pub thm-earliest-revision-member :
++  (xs : List ℕ) (m : ℕ) →
++  earliest_revision xs ≡ Some m →
++  (i : ℕ) × (get_elem? xs i ≡ Some m)
++thm-earliest-revision-member [] m hm = absurd (grind hm)
++thm-earliest-revision-member (x ∷ xs) m hm =
++  elim (thm-earliest-go-some-member x xs m hm) [ inl eq ↦ (0, grind (elements, at_front, eq)) | inr idx ↦ (suc idx.0, grind (elements, at_back, idx.1)) ]
++
++-- ============================================================================
++-- 4. Event aggregation soundness and bounds
++-- ============================================================================
++
++pub thm-events-go-cause-valid :
++  (acc : ℕ × ℕ × Bool) (xs : List ℕ) →
++  cause_valid_b acc.0 ≡ true →
++  cause_valid_b (events_go acc xs).0 ≡ true
++thm-events-go-cause-valid acc [] h = h
++thm-events-go-cause-valid acc (ev ∷ xs) h =
++  thm-events-go-cause-valid (ev_step acc ev) xs (grind h)
++
++pub thm-events-go-count-bound :
++  (acc : ℕ × ℕ × Bool) (xs : List ℕ) →
++  (events_go acc xs).1 ≤ acc.1 + length xs
++thm-events-go-count-bound acc [] = grind lengths
++thm-events-go-count-bound acc (ev ∷ xs) =
++  grind (lengths, thm-events-go-count-bound (ev_step acc ev) xs)
++
++pub thm-events-go-zero-count :
++  (acc : ℕ × ℕ × Bool) (xs : List ℕ) →
++  (acc.1 ≡ 0 → acc.0 ≡ 0) →
++  (events_go acc xs).1 ≡ 0 →
++  (events_go acc xs).0 ≡ 0
++thm-events-go-zero-count acc [] h hz = h hz
++thm-events-go-zero-count acc (ev ∷ xs) h hz =
++  thm-events-go-zero-count
++    (ev_step acc ev)
++    xs
++    (λ hz'. let z : acc.1 ≡ 0 = grind hz' in grind (h z, hz'))
++    hz
++
++pub thm-summarize-events-sound :
++  (xs : List ℕ) →
++  (cause_valid_b (summarize_events xs).0 ≡ true)
++    × ((summarize_events xs).1 ≤ length xs)
++    × ((summarize_events xs).1 ≡ 0 → (summarize_events xs).0 ≡ 0)
++thm-summarize-events-sound xs =
++  (thm-events-go-cause-valid (0, 0, false) xs refl,
++   grind (thm-events-go-count-bound (0, 0, false) xs),
++   thm-events-go-zero-count (0, 0, false) xs (λ _. refl))
++
++-- ============================================================================
++-- 5. End-to-end receipt soundness: no fabricated revisions & gate-fail propagation
++-- ============================================================================
++
++pub lem-pending-after-never-promoted :
++  (excl : Bool) (base_seq repo_seq : ℕ) →
++  (classify_pending_after_conflict excl base_seq repo_seq).0 ≢ VerdictPromoted
++lem-pending-after-never-promoted true _ _ h = grind h
++lem-pending-after-never-promoted false base_seq repo_seq h = grind h
++
++pub lem-pending-no-gate-never-promoted :
++  (cs : ConflictState) (excl : Bool) (base_seq repo_seq : ℕ) →
++  (classify_pending_no_gate_block cs excl base_seq repo_seq).0 ≢ VerdictPromoted
++lem-pending-no-gate-never-promoted ConflictWonByOther _ _ _ h = grind h
++lem-pending-no-gate-never-promoted ConflictNone excl base_seq repo_seq h =
++  lem-pending-after-never-promoted excl base_seq repo_seq h
++lem-pending-no-gate-never-promoted ConflictPending excl base_seq repo_seq h =
++  lem-pending-after-never-promoted excl base_seq repo_seq h
++lem-pending-no-gate-never-promoted ConflictWonBySelf excl base_seq repo_seq h =
++  lem-pending-after-never-promoted excl base_seq repo_seq h
++
++pub lem-pending-never-promoted :
++  (gv : GateVerdict) (has_gates : Bool) (cs : ConflictState) (excl : Bool) (base_seq repo_seq : ℕ) →
++  (classify_pending_outcome gv has_gates cs excl base_seq repo_seq).0 ≢ VerdictPromoted
++lem-pending-never-promoted GatesFailed true _ _ _ _ h = grind h
++lem-pending-never-promoted GatesErrored true _ _ _ _ h = grind h
++lem-pending-never-promoted GatesMissing true _ _ _ _ h = grind h
++lem-pending-never-promoted GatesOk true cs excl base_seq repo_seq h =
++  lem-pending-no-gate-never-promoted cs excl base_seq repo_seq h
++lem-pending-never-promoted _ false cs excl base_seq repo_seq h =
++  lem-pending-no-gate-never-promoted cs excl base_seq repo_seq h
++
++pub lem-decide-promoted-extract :
++  (st : ProposalState) (rev : Option ℕ) (is_canon : Bool) (repo_seq base_seq : ℕ)
++  (gv : GateVerdict) (has_gates : Bool) (ev : ℕ) (cs : ConflictState) (excl : Bool) →
++  (decide_receipt st rev is_canon repo_seq base_seq gv has_gates ev cs excl).0 ≡ VerdictPromoted →
++  (m : ℕ)
++    × (rev ≡ Some m)
++    × ((decide_receipt st rev is_canon repo_seq base_seq gv has_gates ev cs excl).2 ≡ Some m)
++lem-decide-promoted-extract st (Some m) is_canon repo_seq base_seq gv has_gates ev cs excl _ =
++  (m, refl, grind)
++lem-decide-promoted-extract PropPromoted None _ _ _ _ _ _ _ _ h = absurd (grind h)
++lem-decide-promoted-extract PropQuarantined None _ _ _ _ _ _ _ _ h = absurd (grind h)
++lem-decide-promoted-extract PropSuperseded None _ _ _ _ _ _ _ _ h = absurd (grind h)
++lem-decide-promoted-extract PropRejected None _ _ _ _ _ _ _ _ h = absurd (grind h)
++lem-decide-promoted-extract PropPending None _ repo_seq base_seq gv has_gates _ cs excl h =
++  absurd (lem-pending-never-promoted gv has_gates cs excl base_seq repo_seq h)
++lem-decide-promoted-extract PropEvaluating None _ _ _ _ _ _ _ _ h = absurd (grind h)
++lem-decide-promoted-extract PropIngested None _ _ _ _ _ _ _ _ h = absurd (grind h)
++
++pub thm-end-to-end-no-fabrication :
++  (st : ProposalState) (inc_seqs : List ℕ) (is_canon : Bool) (repo_seq base_seq cfg_req : ℕ)
++  (gates events : List ℕ) (cs : ConflictState) (excl : Bool) →
++  (decide_receipt_from_evidence st inc_seqs is_canon repo_seq base_seq cfg_req gates events cs excl).0
++    ≡ VerdictPromoted →
++  (m : ℕ)
++    × ((decide_receipt_from_evidence st inc_seqs is_canon repo_seq base_seq cfg_req gates events cs excl).2 ≡ Some m)
++    × ((i : ℕ) × (get_elem? inc_seqs i ≡ Some m))
++thm-end-to-end-no-fabrication st inc_seqs is_canon repo_seq base_seq cfg_req gates events cs excl hp =
++  let gs = summarize_gates gates in
++  let ev = summarize_events events in
++  let gv = classify_gate_failure cfg_req gs.1 gs.2 gs.3 in
++  let w = lem-decide-promoted-extract st (earliest_revision inc_seqs) is_canon repo_seq base_seq gv (ltb 0 (length gates)) ev.0 cs excl hp in
++  (w.0, w.2, thm-earliest-revision-member inc_seqs w.0 w.1)
++
++pub thm-end-to-end-gate-fail-rejected :
++  (is_canon : Bool) (repo_seq base_seq cfg_req : ℕ)
++  (gates events : List ℕ) (cs : ConflictState) (excl : Bool) (i : ℕ) →
++  get_elem? gates i ≡ Some 13 →
++  decide_receipt_from_evidence PropRejected [] is_canon repo_seq base_seq cfg_req gates events cs excl
++    ≡ (VerdictNotPromoted, ReasonRequiredGateFailed, None, false)
++thm-end-to-end-gate-fail-rejected is_canon repo_seq base_seq cfg_req gates events cs excl i h13 =
++  let hf : 0 < (summarize_gates gates).2 = thm-gates-go-has-fail (0, 0, 0, 0) gates i h13 in
++  let hl : ltb 0 (summarize_gates gates).2 ≡ true = grind hf in
++  rw hl refl
++
++pub thm-end-to-end-gate-fail-pending :
++  (is_canon : Bool) (repo_seq base_seq cfg_req : ℕ)
++  (gates events : List ℕ) (cs : ConflictState) (excl : Bool) (i : ℕ) →
++  get_elem? gates i ≡ Some 13 →
++  decide_receipt_from_evidence PropPending [] is_canon repo_seq base_seq cfg_req gates events cs excl
++    ≡ (VerdictNotPromoted, ReasonRequiredGateFailed, None, false)
++thm-end-to-end-gate-fail-pending is_canon repo_seq base_seq cfg_req gates events cs excl i h13 =
++  let hf : 0 < (summarize_gates gates).2 = thm-gates-go-has-fail (0, 0, 0, 0) gates i h13 in
++  let hb = thm-gates-go-req-sum-bound (0, 0, 0, 0) gates in
++  let hl : ltb 0 (summarize_gates gates).2 ≡ true = grind hf in
++  let hlen : ltb 0 (length gates) ≡ true = grind (hf, hb) in
++  rw (hl, hlen) refl
++
++pub ruleset default_tactic = (auto, lengths, append-nil, append_assoc)
+diff --git a/aether-rs/rattle/receipt_decision/specs/Lib.antt b/aether-rs/rattle/receipt_decision/specs/Lib.antt
+new file mode 100644
+index 0000000000000000000000000000000000000000..782a0d0401990a027db1c07e0a9259ca1695cdfa
+--- /dev/null
++++ b/aether-rs/rattle/receipt_decision/specs/Lib.antt
+@@ -0,0 +1,218 @@
++from Prim.Native.Nat use suc, zero
++from RattleGenerated.Prelude use
++    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
++    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
++    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
++from Rattle.receipt_decision.types use
++    ConflictNone, ConflictPending, ConflictState, ConflictWonByOther, ConflictWonBySelf,
++    GateVerdict, GatesErrored, GatesFailed, GatesMissing, GatesOk,
++    PropEvaluating, PropIngested, PropPending, PropPromoted, PropQuarantined, PropRejected,
++    PropSuperseded, ProposalState,
++    ReasonApplyFailed, ReasonEvaluating, ReasonExcludedFromPromotion, ReasonIngested,
++    ReasonMissingPromotionRecord, ReasonPendingEvaluation, ReasonPendingStaleBase,
++    ReasonPromotedCanonical, ReasonPromotedEarlier, ReasonQuarantined, ReasonRejectedOther,
++    ReasonRequiredGateErrored, ReasonRequiredGateFailed, ReasonRequiredGateMissing,
++    ReasonSupersededByConflictWinner, ReasonSupersededBySpatialOverlap, ReasonSupersededOther,
++    ReceiptReason, ReceiptVerdict,
++    VerdictInProgress, VerdictIndeterminate, VerdictNotPromoted, VerdictPromoted
++
++abbrev pub is_some : Option ℕ → Bool
++is_some None = false
++is_some (Some _) = true
++
++abbrev pub verdict_is_promoted : ReceiptVerdict → Bool
++verdict_is_promoted VerdictPromoted = true
++verdict_is_promoted VerdictNotPromoted = false
++verdict_is_promoted VerdictInProgress = false
++verdict_is_promoted VerdictIndeterminate = false
++
++abbrev pub verdict_is_not_promoted : ReceiptVerdict → Bool
++verdict_is_not_promoted VerdictPromoted = false
++verdict_is_not_promoted VerdictNotPromoted = true
++verdict_is_not_promoted VerdictInProgress = false
++verdict_is_not_promoted VerdictIndeterminate = false
++
++abbrev pub verdict_is_in_progress : ReceiptVerdict → Bool
++verdict_is_in_progress VerdictPromoted = false
++verdict_is_in_progress VerdictNotPromoted = false
++verdict_is_in_progress VerdictInProgress = true
++verdict_is_in_progress VerdictIndeterminate = false
++
++abbrev pub verdict_is_indeterminate : ReceiptVerdict → Bool
++verdict_is_indeterminate VerdictPromoted = false
++verdict_is_indeterminate VerdictNotPromoted = false
++verdict_is_indeterminate VerdictInProgress = false
++verdict_is_indeterminate VerdictIndeterminate = true
++
++abbrev pub reason_consistent : ReceiptVerdict → ReceiptReason → Bool
++reason_consistent v ReasonPromotedCanonical = verdict_is_promoted v
++reason_consistent v ReasonPromotedEarlier = verdict_is_promoted v
++reason_consistent v ReasonRequiredGateFailed = verdict_is_not_promoted v
++reason_consistent v ReasonRequiredGateErrored = verdict_is_not_promoted v
++reason_consistent v ReasonRequiredGateMissing = verdict_is_not_promoted v
++reason_consistent v ReasonApplyFailed = verdict_is_not_promoted v
++reason_consistent v ReasonSupersededByConflictWinner = verdict_is_not_promoted v
++reason_consistent v ReasonSupersededBySpatialOverlap = verdict_is_not_promoted v
++reason_consistent v ReasonSupersededOther = verdict_is_not_promoted v
++reason_consistent v ReasonQuarantined = verdict_is_not_promoted v
++reason_consistent v ReasonExcludedFromPromotion = verdict_is_not_promoted v
++reason_consistent v ReasonRejectedOther = verdict_is_not_promoted v
++reason_consistent v ReasonPendingEvaluation = verdict_is_in_progress v
++reason_consistent v ReasonPendingStaleBase = verdict_is_in_progress v
++reason_consistent v ReasonEvaluating = verdict_is_in_progress v
++reason_consistent v ReasonIngested = verdict_is_in_progress v
++reason_consistent v ReasonMissingPromotionRecord = verdict_is_indeterminate v
++
++abbrev pub cause_valid_b : ℕ → Bool
++cause_valid_b c = eqb c 0 || (leb 2 c && leb c 8)
++
++abbrev pub gate_step : (ℕ × ℕ × ℕ × ℕ) → ℕ → (ℕ × ℕ × ℕ × ℕ)
++gate_step acc g =
++  cond (eqb g 2) (acc.0 + 1, acc.1, acc.2, acc.3)
++    (cond (eqb g 4) (acc.0 + 1, acc.1, acc.2, acc.3)
++      (cond (eqb g 12) (acc.0 + 1, acc.1 + 1, acc.2, acc.3)
++        (cond (eqb g 14) (acc.0 + 1, acc.1 + 1, acc.2, acc.3)
++          (cond (eqb g 13) (acc.0, acc.1, acc.2 + 1, acc.3)
++            (cond (eqb g 15) (acc.0, acc.1, acc.2, acc.3 + 1)
++              acc)))))
++
++abbrev pub gates_go : (ℕ × ℕ × ℕ × ℕ) → List ℕ → (ℕ × ℕ × ℕ × ℕ)
++gates_go acc [] = acc
++gates_go acc (g ∷ rest) = gates_go (gate_step acc g) rest
++
++abbrev pub summarize_gates : List ℕ → (ℕ × ℕ × ℕ × ℕ)
++summarize_gates xs = gates_go (0, 0, 0, 0) xs
++
++abbrev pub opt_min : Option ℕ → ℕ → Option ℕ
++opt_min None x = Some x
++opt_min (Some cur) x = Some (cond (ltb x cur) x cur)
++
++abbrev pub earliest_go : Option ℕ → List ℕ → Option ℕ
++earliest_go acc [] = acc
++earliest_go acc (x ∷ rest) = earliest_go (opt_min acc x) rest
++
++abbrev pub earliest_revision : List ℕ → Option ℕ
++earliest_revision xs = earliest_go None xs
++
++abbrev pub ev_step : (ℕ × ℕ × Bool) → ℕ → (ℕ × ℕ × Bool)
++ev_step acc ev =
++  cond (eqb ev 9) (acc.0, acc.1, true)
++    (cond (leb 2 ev)
++      (cond (leb ev 8) (ev, acc.1 + 1, acc.2) acc)
++      acc)
++
++abbrev pub events_go : (ℕ × ℕ × Bool) → List ℕ → (ℕ × ℕ × Bool)
++events_go acc [] = acc
++events_go acc (ev ∷ rest) = events_go (ev_step acc ev) rest
++
++abbrev pub summarize_events : List ℕ → (ℕ × ℕ × Bool)
++summarize_events xs = events_go (0, 0, false) xs
++
++abbrev pub classify_gate_failure : ℕ → ℕ → ℕ → ℕ → GateVerdict
++classify_gate_failure cfg rp rf re =
++  cond (ltb 0 rf) GatesFailed
++    (cond (ltb 0 re) GatesErrored
++      (cond (ltb rp cfg) GatesMissing GatesOk))
++
++abbrev pub classify_superseded_from_event : ℕ → ReceiptReason
++classify_superseded_from_event ev =
++  cond (eqb ev 5) ReasonSupersededByConflictWinner
++    (cond (eqb ev 6) ReasonSupersededBySpatialOverlap ReasonSupersededOther)
++
++abbrev pub classify_superseded_reason : ℕ → ConflictState → ReceiptReason
++classify_superseded_reason _ ConflictWonByOther = ReasonSupersededByConflictWinner
++classify_superseded_reason ev ConflictNone = classify_superseded_from_event ev
++classify_superseded_reason ev ConflictPending = classify_superseded_from_event ev
++classify_superseded_reason ev ConflictWonBySelf = classify_superseded_from_event ev
++
++abbrev pub classify_rejected_fallback : ℕ → Bool → ReceiptReason
++classify_rejected_fallback ev excl =
++  cond (eqb ev 2) ReasonRequiredGateFailed
++    (cond (eqb ev 3) ReasonApplyFailed
++      (cond excl ReasonExcludedFromPromotion ReasonRejectedOther))
++
++abbrev pub classify_rejected_reason : GateVerdict → Bool → ℕ → Bool → ReceiptReason
++classify_rejected_reason GatesFailed _ _ _ = ReasonRequiredGateFailed
++classify_rejected_reason GatesErrored _ _ _ = ReasonRequiredGateErrored
++classify_rejected_reason GatesMissing has_gates ev excl =
++  cond (eqb ev 2) ReasonRequiredGateFailed
++    (cond (eqb ev 3) ReasonApplyFailed
++      (cond has_gates ReasonRequiredGateMissing
++        (cond excl ReasonExcludedFromPromotion ReasonRejectedOther)))
++classify_rejected_reason GatesOk _ ev excl = classify_rejected_fallback ev excl
++
++abbrev pub classify_pending_after_conflict :
++  Bool → ℕ → ℕ → (ReceiptVerdict × ReceiptReason × Option ℕ × Bool)
++classify_pending_after_conflict excl base_seq repo_seq =
++  cond excl
++    (VerdictNotPromoted, ReasonExcludedFromPromotion, None, false)
++    (cond (ltb base_seq repo_seq)
++      (VerdictInProgress, ReasonPendingStaleBase, None, false)
++      (VerdictInProgress, ReasonPendingEvaluation, None, false))
++
++abbrev pub classify_pending_no_gate_block :
++  ConflictState → Bool → ℕ → ℕ → (ReceiptVerdict × ReceiptReason × Option ℕ × Bool)
++classify_pending_no_gate_block ConflictWonByOther _ _ _ =
++  (VerdictNotPromoted, ReasonSupersededByConflictWinner, None, false)
++classify_pending_no_gate_block ConflictNone excl base_seq repo_seq =
++  classify_pending_after_conflict excl base_seq repo_seq
++classify_pending_no_gate_block ConflictPending excl base_seq repo_seq =
++  classify_pending_after_conflict excl base_seq repo_seq
++classify_pending_no_gate_block ConflictWonBySelf excl base_seq repo_seq =
++  classify_pending_after_conflict excl base_seq repo_seq
++
++abbrev pub classify_pending_outcome :
++  GateVerdict → Bool → ConflictState → Bool → ℕ → ℕ →
++  (ReceiptVerdict × ReceiptReason × Option ℕ × Bool)
++classify_pending_outcome GatesFailed true _ _ _ _ =
++  (VerdictNotPromoted, ReasonRequiredGateFailed, None, false)
++classify_pending_outcome GatesErrored true _ _ _ _ =
++  (VerdictNotPromoted, ReasonRequiredGateErrored, None, false)
++classify_pending_outcome GatesMissing true _ _ _ _ =
++  (VerdictNotPromoted, ReasonRequiredGateMissing, None, false)
++classify_pending_outcome GatesOk true cs excl base_seq repo_seq =
++  classify_pending_no_gate_block cs excl base_seq repo_seq
++classify_pending_outcome _ false cs excl base_seq repo_seq =
++  classify_pending_no_gate_block cs excl base_seq repo_seq
++
++abbrev pub decide_receipt :
++  ProposalState → Option ℕ → Bool → ℕ → ℕ → GateVerdict → Bool → ℕ → ConflictState → Bool →
++  (ReceiptVerdict × ReceiptReason × Option ℕ × Bool)
++decide_receipt _ (Some seq) is_canon repo_seq _ _ _ _ _ _ =
++  cond (cond is_canon (eqb seq repo_seq) false)
++    (VerdictPromoted, ReasonPromotedCanonical, Some seq, true)
++    (VerdictPromoted, ReasonPromotedEarlier, Some seq, false)
++decide_receipt PropPromoted None _ _ _ _ _ _ _ _ =
++  (VerdictIndeterminate, ReasonMissingPromotionRecord, None, false)
++decide_receipt PropQuarantined None _ _ _ _ _ _ _ _ =
++  (VerdictNotPromoted, ReasonQuarantined, None, false)
++decide_receipt PropSuperseded None _ _ _ _ _ ev cs _ =
++  (VerdictNotPromoted, classify_superseded_reason ev cs, None, false)
++decide_receipt PropRejected None _ _ _ gv has_gates ev _ excl =
++  (VerdictNotPromoted, classify_rejected_reason gv has_gates ev excl, None, false)
++decide_receipt PropPending None _ repo_seq base_seq gv has_gates _ cs excl =
++  classify_pending_outcome gv has_gates cs excl base_seq repo_seq
++decide_receipt PropEvaluating None _ _ _ _ _ _ _ _ =
++  (VerdictInProgress, ReasonEvaluating, None, false)
++decide_receipt PropIngested None _ _ _ _ _ _ _ _ =
++  (VerdictInProgress, ReasonIngested, None, false)
++
++abbrev pub decide_receipt_from_evidence :
++  ProposalState → List ℕ → Bool → ℕ → ℕ → ℕ → List ℕ → List ℕ → ConflictState → Bool →
++  (ReceiptVerdict × ReceiptReason × Option ℕ × Bool)
++decide_receipt_from_evidence st inc_seqs is_canon repo_seq base_seq cfg_req gates events cs excl =
++  decide_receipt
++    st
++    (earliest_revision inc_seqs)
++    is_canon
++    repo_seq
++    base_seq
++    (classify_gate_failure
++      cfg_req
++      (summarize_gates gates).1
++      (summarize_gates gates).2
++      (summarize_gates gates).3)
++    (ltb 0 (length gates))
++    (summarize_events events).0
++    cs
++    excl
+diff --git a/aether-rs/rattle/receipt_decision/src/lib.rt b/aether-rs/rattle/receipt_decision/src/lib.rt
+new file mode 100644
+index 0000000000000000000000000000000000000000..fb1325d7243402855768372ef68d6f848827ec09
+--- /dev/null
++++ b/aether-rs/rattle/receipt_decision/src/lib.rt
+@@ -0,0 +1,539 @@
++#![targets("x86_64-linux")]
++
++#[derive(Drop)]
++pub enum ProposalState {
++    PropIngested,
++    PropPending,
++    PropEvaluating,
++    PropPromoted,
++    PropRejected,
++    PropQuarantined,
++    PropSuperseded,
++}
++
++#[derive(Drop)]
++pub enum ConflictState {
++    ConflictNone,
++    ConflictPending,
++    ConflictWonBySelf,
++    ConflictWonByOther,
++}
++
++#[derive(Drop)]
++pub enum GateVerdict {
++    GatesOk,
++    GatesFailed,
++    GatesErrored,
++    GatesMissing,
++}
++
++#[derive(Drop)]
++pub enum ReceiptVerdict {
++    VerdictPromoted,
++    VerdictNotPromoted,
++    VerdictInProgress,
++    VerdictIndeterminate,
++}
++
++#[derive(Drop)]
++pub enum ReceiptReason {
++    ReasonPromotedCanonical,
++    ReasonPromotedEarlier,
++    ReasonRequiredGateFailed,
++    ReasonRequiredGateErrored,
++    ReasonRequiredGateMissing,
++    ReasonApplyFailed,
++    ReasonSupersededByConflictWinner,
++    ReasonSupersededBySpatialOverlap,
++    ReasonSupersededOther,
++    ReasonQuarantined,
++    ReasonExcludedFromPromotion,
++    ReasonRejectedOther,
++    ReasonPendingEvaluation,
++    ReasonPendingStaleBase,
++    ReasonEvaluating,
++    ReasonIngested,
++    ReasonMissingPromotionRecord,
++}
++
++// Gate observation byte encodings:
++// Optional gates (required == false):
++//   0 = Pending, 1 = Running, 2 = Pass, 3 = Fail, 4 = Skip, 5 = Error
++// Required gates (required == true):
++//  10 = Pending, 11 = Running, 12 = Pass, 13 = Fail, 14 = Skip, 15 = Error
++#[total]
++pub fn summarize_gates(gates: &[u8]) -> (usize, usize, usize, usize)
++    ensures exact { result ≡ specs.summarize_gates gates.now }
++{
++    let _ = gates.len();
++    let mut passed: usize = 0;
++    let mut reqpass: usize = 0;
++    let mut reqfail: usize = 0;
++    let mut reqerr: usize = 0;
++    for &g in gates {
++        if g == 2 {
++            passed += 1;
++        } else if g == 4 {
++            passed += 1;
++        } else if g == 12 {
++            passed += 1;
++            reqpass += 1;
++        } else if g == 14 {
++            passed += 1;
++            reqpass += 1;
++        } else if g == 13 {
++            reqfail += 1;
++        } else if g == 15 {
++            reqerr += 1;
++        }
++    }
++    (passed, reqpass, reqfail, reqerr)
++}
++
++// Select the earliest (minimum) revision sequence reached across all matching promotions.
++#[total]
++pub fn earliest_revision(seqs: &[u64]) -> Option<u64>
++    ensures exact { result ≡ specs.earliest_revision seqs.now }
++{
++    let mut best: Option<u64> = None;
++    for &seq in seqs {
++        match best {
++            None => {
++                best = Some(seq);
++            }
++            Some(cur) => {
++                if seq < cur {
++                    best = Some(seq);
++                } else {
++                    best = Some(cur);
++                }
++            }
++        }
++    }
++    best
++}
++
++// Chronological system metric event encodings:
++//   0 = Informational / Other / SubmitAccepted
++//   1 = StatusPromoted
++//   2 = StatusRejected (gate failure)
++//   3 = StatusRejected (apply / patch failure)
++//   4 = StatusRejected (other)
++//   5 = StatusSuperseded (conflict winner)
++//   6 = StatusSuperseded (spatial / overlap exclusion)
++//   7 = StatusSuperseded (other)
++//   8 = StatusQuarantined
++//   9 = SemanticFallback
++#[total]
++pub fn summarize_events(events: &[u8]) -> (u8, usize, bool)
++    ensures exact { result ≡ specs.summarize_events events.now }
++{
++    let _ = events.len();
++    let mut cause: u8 = 0;
++    let mut count: usize = 0;
++    let mut fallback: bool = false;
++    for &ev in events {
++        if ev == 9 {
++            fallback = true;
++        } else if ev >= 2 {
++            if ev <= 8 {
++                cause = ev;
++                count += 1;
++            }
++        }
++    }
++    (cause, count, fallback)
++}
++
++#[total]
++pub fn classify_gate_failure(
++    configured_required: usize,
++    req_passed: usize,
++    req_failed: usize,
++    req_errored: usize,
++) -> GateVerdict
++    ensures exact {
++        result ≡ specs.classify_gate_failure
++            configured_required req_passed req_failed req_errored
++    }
++{
++    if 0 < req_failed {
++        GateVerdict::GatesFailed
++    } else if 0 < req_errored {
++        GateVerdict::GatesErrored
++    } else if req_passed < configured_required {
++        GateVerdict::GatesMissing
++    } else {
++        GateVerdict::GatesOk
++    }
++}
++
++#[total]
++pub fn classify_superseded_from_event(event_cause: u8) -> ReceiptReason
++    ensures exact { result ≡ specs.classify_superseded_from_event event_cause }
++    ensures consistent { specs.reason_consistent types.VerdictNotPromoted result ≡ true }
++{
++    if event_cause == 5 {
++        ReceiptReason::ReasonSupersededByConflictWinner
++    } else if event_cause == 6 {
++        ReceiptReason::ReasonSupersededBySpatialOverlap
++    } else {
++        ReceiptReason::ReasonSupersededOther
++    }
++}
++
++#[total]
++pub fn classify_superseded_reason(
++    event_cause: u8,
++    conflict_state: ConflictState,
++) -> ReceiptReason
++    ensures exact { result ≡ specs.classify_superseded_reason event_cause conflict_state }
++    ensures consistent { specs.reason_consistent types.VerdictNotPromoted result ≡ true }
++{
++    match conflict_state {
++        ConflictState::ConflictWonByOther => ReceiptReason::ReasonSupersededByConflictWinner,
++        ConflictState::ConflictNone => classify_superseded_from_event(event_cause),
++        ConflictState::ConflictPending => classify_superseded_from_event(event_cause),
++        ConflictState::ConflictWonBySelf => classify_superseded_from_event(event_cause),
++    }
++}
++
++#[total]
++pub fn classify_rejected_fallback(
++    event_cause: u8,
++    excluded_from_promotion: bool,
++) -> ReceiptReason
++    ensures exact {
++        result ≡ specs.classify_rejected_fallback event_cause excluded_from_promotion
++    }
++    ensures consistent { specs.reason_consistent types.VerdictNotPromoted result ≡ true }
++{
++    if event_cause == 2 {
++        ReceiptReason::ReasonRequiredGateFailed
++    } else if event_cause == 3 {
++        ReceiptReason::ReasonApplyFailed
++    } else if excluded_from_promotion {
++        ReceiptReason::ReasonExcludedFromPromotion
++    } else {
++        ReceiptReason::ReasonRejectedOther
++    }
++}
++
++#[total]
++pub fn classify_rejected_reason(
++    gate_verdict: GateVerdict,
++    has_gate_evidence: bool,
++    event_cause: u8,
++    excluded_from_promotion: bool,
++) -> ReceiptReason
++    ensures exact {
++        result ≡ specs.classify_rejected_reason
++            gate_verdict has_gate_evidence event_cause excluded_from_promotion
++    }
++    ensures consistent { specs.reason_consistent types.VerdictNotPromoted result ≡ true }
++{
++    match gate_verdict {
++        GateVerdict::GatesFailed => ReceiptReason::ReasonRequiredGateFailed,
++        GateVerdict::GatesErrored => ReceiptReason::ReasonRequiredGateErrored,
++        GateVerdict::GatesMissing => {
++            if event_cause == 2 {
++                ReceiptReason::ReasonRequiredGateFailed
++            } else if event_cause == 3 {
++                ReceiptReason::ReasonApplyFailed
++            } else if has_gate_evidence {
++                ReceiptReason::ReasonRequiredGateMissing
++            } else if excluded_from_promotion {
++                ReceiptReason::ReasonExcludedFromPromotion
++            } else {
++                ReceiptReason::ReasonRejectedOther
++            }
++        }
++        GateVerdict::GatesOk => classify_rejected_fallback(event_cause, excluded_from_promotion),
++    }
++}
++
++#[total]
++pub fn classify_pending_after_conflict(
++    excluded_from_promotion: bool,
++    base_head_seq: u64,
++    repo_head_seq: u64,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool)
++    ensures exact {
++        result ≡ specs.classify_pending_after_conflict
++            excluded_from_promotion base_head_seq repo_head_seq
++    }
++    ensures not_promoted { result.0 ≢ types.VerdictPromoted }
++    ensures no_rev { result.2 ≡ None }
++    ensures not_canonical { result.3 ≡ false }
++    ensures consistent { specs.reason_consistent result.0 result.1 ≡ true }
++{
++    if excluded_from_promotion {
++        (
++            ReceiptVerdict::VerdictNotPromoted,
++            ReceiptReason::ReasonExcludedFromPromotion,
++            None,
++            false,
++        )
++    } else if base_head_seq < repo_head_seq {
++        (
++            ReceiptVerdict::VerdictInProgress,
++            ReceiptReason::ReasonPendingStaleBase,
++            None,
++            false,
++        )
++    } else {
++        (
++            ReceiptVerdict::VerdictInProgress,
++            ReceiptReason::ReasonPendingEvaluation,
++            None,
++            false,
++        )
++    }
++}
++
++#[total]
++pub fn classify_pending_no_gate_block(
++    conflict_state: ConflictState,
++    excluded_from_promotion: bool,
++    base_head_seq: u64,
++    repo_head_seq: u64,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool)
++    ensures exact {
++        result ≡ specs.classify_pending_no_gate_block
++            conflict_state excluded_from_promotion base_head_seq repo_head_seq
++    }
++    ensures not_promoted { result.0 ≢ types.VerdictPromoted }
++    ensures no_rev { result.2 ≡ None }
++    ensures not_canonical { result.3 ≡ false }
++    ensures consistent { specs.reason_consistent result.0 result.1 ≡ true }
++{
++    match conflict_state {
++        ConflictState::ConflictWonByOther => (
++            ReceiptVerdict::VerdictNotPromoted,
++            ReceiptReason::ReasonSupersededByConflictWinner,
++            None,
++            false,
++        ),
++        ConflictState::ConflictNone => {
++            classify_pending_after_conflict(excluded_from_promotion, base_head_seq, repo_head_seq)
++        }
++        ConflictState::ConflictPending => {
++            classify_pending_after_conflict(excluded_from_promotion, base_head_seq, repo_head_seq)
++        }
++        ConflictState::ConflictWonBySelf => {
++            classify_pending_after_conflict(excluded_from_promotion, base_head_seq, repo_head_seq)
++        }
++    }
++}
++
++#[total]
++pub fn classify_pending_outcome(
++    gate_verdict: GateVerdict,
++    has_gate_evidence: bool,
++    conflict_state: ConflictState,
++    excluded_from_promotion: bool,
++    base_head_seq: u64,
++    repo_head_seq: u64,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool)
++    ensures exact {
++        result ≡ specs.classify_pending_outcome
++            gate_verdict has_gate_evidence conflict_state
++            excluded_from_promotion base_head_seq repo_head_seq
++    }
++    ensures not_promoted { result.0 ≢ types.VerdictPromoted }
++    ensures no_rev { result.2 ≡ None }
++    ensures not_canonical { result.3 ≡ false }
++    ensures consistent { specs.reason_consistent result.0 result.1 ≡ true }
++{
++    if has_gate_evidence {
++        match gate_verdict {
++            GateVerdict::GatesFailed => (
++                ReceiptVerdict::VerdictNotPromoted,
++                ReceiptReason::ReasonRequiredGateFailed,
++                None,
++                false,
++            ),
++            GateVerdict::GatesErrored => (
++                ReceiptVerdict::VerdictNotPromoted,
++                ReceiptReason::ReasonRequiredGateErrored,
++                None,
++                false,
++            ),
++            GateVerdict::GatesMissing => (
++                ReceiptVerdict::VerdictNotPromoted,
++                ReceiptReason::ReasonRequiredGateMissing,
++                None,
++                false,
++            ),
++            GateVerdict::GatesOk => classify_pending_no_gate_block(
++                conflict_state,
++                excluded_from_promotion,
++                base_head_seq,
++                repo_head_seq,
++            ),
++        }
++    } else {
++        classify_pending_no_gate_block(
++            conflict_state,
++            excluded_from_promotion,
++            base_head_seq,
++            repo_head_seq,
++        )
++    }
++}
++
++#[total]
++pub fn decide_receipt(
++    status: ProposalState,
++    included_rev: Option<u64>,
++    reached_head_is_canonical: bool,
++    repo_head_seq: u64,
++    base_head_seq: u64,
++    gate_verdict: GateVerdict,
++    has_gate_evidence: bool,
++    event_cause: u8,
++    conflict_state: ConflictState,
++    excluded_from_promotion: bool,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool)
++    ensures exact {
++        result ≡ specs.decide_receipt
++            status included_rev reached_head_is_canonical repo_head_seq base_head_seq
++            gate_verdict has_gate_evidence event_cause conflict_state excluded_from_promotion
++    }
++    ensures promoted_has_rev {
++        result.0 ≡ types.VerdictPromoted → specs.is_some result.2 ≡ true
++    }
++    ensures rev_implies_promoted {
++        specs.is_some result.2 ≡ true → result.0 ≡ types.VerdictPromoted
++    }
++    ensures canonical_implies_promoted {
++        result.3 ≡ true →
++            (result.0 ≡ types.VerdictPromoted)
++            × (result.1 ≡ types.ReasonPromotedCanonical)
++            × (result.2 ≡ Some repo_head_seq)
++    }
++    ensures reason_matches_verdict {
++        specs.reason_consistent result.0 result.1 ≡ true
++    }
++{
++    match included_rev {
++        Some(seq) => {
++            let canonical = if reached_head_is_canonical {
++                seq == repo_head_seq
++            } else {
++                false
++            };
++            let reason = if canonical {
++                ReceiptReason::ReasonPromotedCanonical
++            } else {
++                ReceiptReason::ReasonPromotedEarlier
++            };
++            (ReceiptVerdict::VerdictPromoted, reason, Some(seq), canonical)
++        }
++        None => match status {
++            ProposalState::PropPromoted => (
++                ReceiptVerdict::VerdictIndeterminate,
++                ReceiptReason::ReasonMissingPromotionRecord,
++                None,
++                false,
++            ),
++            ProposalState::PropQuarantined => (
++                ReceiptVerdict::VerdictNotPromoted,
++                ReceiptReason::ReasonQuarantined,
++                None,
++                false,
++            ),
++            ProposalState::PropSuperseded => {
++                let reason = classify_superseded_reason(event_cause, conflict_state);
++                (ReceiptVerdict::VerdictNotPromoted, reason, None, false)
++            }
++            ProposalState::PropRejected => {
++                let reason = classify_rejected_reason(
++                    gate_verdict,
++                    has_gate_evidence,
++                    event_cause,
++                    excluded_from_promotion,
++                );
++                (ReceiptVerdict::VerdictNotPromoted, reason, None, false)
++            }
++            ProposalState::PropPending => classify_pending_outcome(
++                gate_verdict,
++                has_gate_evidence,
++                conflict_state,
++                excluded_from_promotion,
++                base_head_seq,
++                repo_head_seq,
++            ),
++            ProposalState::PropEvaluating => (
++                ReceiptVerdict::VerdictInProgress,
++                ReceiptReason::ReasonEvaluating,
++                None,
++                false,
++            ),
++            ProposalState::PropIngested => (
++                ReceiptVerdict::VerdictInProgress,
++                ReceiptReason::ReasonIngested,
++                None,
++                false,
++            ),
++        },
++    }
++}
++
++#[total]
++pub fn decide_receipt_from_evidence(
++    status: ProposalState,
++    included_seqs: &[u64],
++    reached_head_is_canonical: bool,
++    repo_head_seq: u64,
++    base_head_seq: u64,
++    configured_required_gates: usize,
++    gates: &[u8],
++    events: &[u8],
++    conflict_state: ConflictState,
++    excluded_from_promotion: bool,
++) -> (ReceiptVerdict, ReceiptReason, Option<u64>, bool)
++    ensures exact {
++        result ≡ specs.decide_receipt_from_evidence
++            status included_seqs.now reached_head_is_canonical repo_head_seq base_head_seq
++            configured_required_gates gates.now events.now conflict_state excluded_from_promotion
++    }
++    ensures promoted_has_rev {
++        result.0 ≡ types.VerdictPromoted → specs.is_some result.2 ≡ true
++    }
++    ensures rev_implies_promoted {
++        specs.is_some result.2 ≡ true → result.0 ≡ types.VerdictPromoted
++    }
++    ensures canonical_implies_promoted {
++        result.3 ≡ true →
++            (result.0 ≡ types.VerdictPromoted)
++            × (result.1 ≡ types.ReasonPromotedCanonical)
++            × (result.2 ≡ Some repo_head_seq)
++    }
++    ensures reason_matches_verdict {
++        specs.reason_consistent result.0 result.1 ≡ true
++    }
++{
++    let gs = summarize_gates(gates);
++    let included_rev = earliest_revision(included_seqs);
++    let ev = summarize_events(events);
++    let gate_verdict = classify_gate_failure(
++        configured_required_gates,
++        gs.1,
++        gs.2,
++        gs.3,
++    );
++    let has_gate_evidence = 0 < gates.len();
++    decide_receipt(
++        status,
++        included_rev,
++        reached_head_is_canonical,
++        repo_head_seq,
++        base_head_seq,
++        gate_verdict,
++        has_gate_evidence,
++        ev.0,
++        conflict_state,
++        excluded_from_promotion,
++    )
++}

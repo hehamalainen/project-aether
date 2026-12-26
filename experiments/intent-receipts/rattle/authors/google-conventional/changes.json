@@ -1,0 +1,15 @@
+{
+  "aether-rs/Cargo.lock": "8b9a77c3a2cbb39e81dfd0656ccfca3aee5fe85c98c2d25f1f7a9ddddab50c7d",
+  "aether-rs/Cargo.toml": "e2e70e0908ee4bd7131326877f3c1a87659b9c783a70a5de6f49c6e35a738a02",
+  "aether-rs/crates/cli/src/main.rs": "82515e7bed22e2d096ba0ba8ab05731fc975058fa068c997da199909c189faf1",
+  "aether-rs/crates/models/src/lib.rs": "9200c6e59862e58b5119b47fa39c1021fa78c0d1b9c8c40c877edafa84381df5",
+  "aether-rs/crates/models/src/receipt.rs": "6e60cae53cf754af17e22fec3e1a508743a985810d44c69a096e6f12adefacd8",
+  "aether-rs/crates/promotion_receipt/BUILD.bazel": "046a6f45bff34969f145bddb0682dd56543ce9f4ef084bfc22d61826907bbde6",
+  "aether-rs/crates/promotion_receipt/Cargo.toml": "6310feedacc380ae84a69ef22b309c927d0a6b5576e46f26fc926420e078e17c",
+  "aether-rs/crates/promotion_receipt/src/lib.rs": "d436a1dad060ba139bb1f63c0df359ad13ae2399e8f6eed09faef057f2e210a2",
+  "aether-rs/crates/server/src/db_postgres.rs": "c209730fd6e1fb8325ccd33250c8f9a475670072a076d9b1be849cb57ed9cee6",
+  "aether-rs/crates/server/src/main.rs": "f0d2c439d7abdb3d62688259b4ebe91bf1906b037c3ef1ed11f995b6f79a3dfd",
+  "aether-rs/crates/services/Cargo.toml": "a86d6d17c7bc4fb9310604c793a9bedb3a8671fad5fe8459827c2de07eb15028",
+  "aether-rs/crates/services/src/lib.rs": "8411f38287c17c69474d5f0d688ebae9b677899970e0ae08397f384e054a8669",
+  "aether-rs/crates/services/src/receipt_service.rs": "8ebcbd0d471ae860fb44710ca2d0dc647c57e76159f4878dca7af166f3bd5eab"
+}

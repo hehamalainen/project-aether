@@ -1,0 +1,11 @@
+{
+  "aether-rs/crates/models/src/entities.rs": "d2df2b02112cfad741a2761bf099e54b8a75caf873081e82c802c6447916abfe",
+  "aether-rs/crates/server/src/db_postgres.rs": "d674283b840ce543d1abf019fa0a380883915e99f742013f704fb3d541d2444d",
+  "aether-rs/crates/server/src/main.rs": "873e445f967c6202c6211e65ff458d5de62c06ef2ba11bff0c3c5bb636ec72bb",
+  "aether-rs/crates/services/src/lib.rs": "de9f96a873a2975e68981f4a51a4e71778280d6ab29445355d921b73692e65f0",
+  "aether-rs/crates/services/src/promotion_receipt.rs": "4cfb7b84fff5c3f52cd41a43438f6a3c4106a1d036496c8dff9dce4e47931f52",
+  "aether-rs/rattle/promotion_receipt/BUILD.bazel": "b3b0ccd62d2910c65df69ac2aa0bd75280133d2d03acd04a6e1293789d8627ff",
+  "aether-rs/rattle/promotion_receipt/proofs/Lib.antt": "90b65eb6cc0d97a72a4aa817b7e7868a7166fceefa92edbdce56da9391191c20",
+  "aether-rs/rattle/promotion_receipt/specs/Lib.antt": "c77217f1d0e478118d903ac2ebb198f2bc0cdea6d2efffa5535faebcdf418eca",
+  "aether-rs/rattle/promotion_receipt/src/lib.rt": "7e25c82a045d9d58262b9b807411f1110b1fb4429e732a0580b246cb1d514139"
+}

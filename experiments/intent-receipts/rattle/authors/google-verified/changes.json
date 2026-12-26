@@ -1,0 +1,14 @@
+{
+  "aether-rs/crates/cli/src/main.rs": "0d8cfddb1c692c51eecf41def0c999754970647795a2797cd76732e0d6d0af8f",
+  "aether-rs/crates/models/src/entities.rs": "48a24ca081ef042e5cbad0637cb6d350d97f2b1aec44c46961c4ac441dd6a6f0",
+  "aether-rs/crates/server/src/db_postgres.rs": "dfbf5e1b580750ed719be8fa0d7b01107cbd082c26fcb2f4a31c02c491f057d7",
+  "aether-rs/crates/server/src/main.rs": "41933961197b8ec2aae588b358c541b414d823ad53962bdb3b100d2ac6bb8577",
+  "aether-rs/crates/services/src/lib.rs": "1a88beb4cb6076ff17e0a98cd7502a93a17b62d18648028cde1a5288536c3bcf",
+  "aether-rs/crates/services/src/receipt_decision_bridge.rs": "e7357d3daf9918de65851248c141818296c880c9bd08abac15cdfa2a48b7c23c",
+  "aether-rs/crates/services/src/receipt_service.rs": "bb4116318da6cbab7bba9dd018822cc36d7972f0f21d1912c0b5a21018ffa43a",
+  "aether-rs/rattle/receipt_decision/BUILD.bazel": "dfd2874e9b00100ab7c559b579382b997bca8220c866ce48ca873ed55bd76cfe",
+  "aether-rs/rattle/receipt_decision/proofs/Invariants.antt": "b4c1f9ddbf0282a5b0b5bc3f3de6bf55262b73f8223f2c2c654c2ba4009e782c",
+  "aether-rs/rattle/receipt_decision/proofs/Lib.antt": "52d968a5533e7bd7547122eef1e61d754b1553771f5c5c4205486cd4f39bf1dc",
+  "aether-rs/rattle/receipt_decision/specs/Lib.antt": "d9dbe5f2e9d6f60c8e3a54ac4c3b766e232b0c473e2622fdffc35c22512e4351",
+  "aether-rs/rattle/receipt_decision/src/lib.rt": "1bffa00eb69c424d82151250974385ce3395455f76a68ae4e26ec2c4dc332c64"
+}

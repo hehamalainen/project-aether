@@ -1,0 +1,368 @@
+diff --git a/aether-rs/crates/models/src/entities.rs b/aether-rs/crates/models/src/entities.rs
+index 234b912f4f99731556cc537461188688ffc4b27c..e0239b49f0e622c75d922b54ebab359ec8a8cda0 100644
+--- a/aether-rs/crates/models/src/entities.rs
++++ b/aether-rs/crates/models/src/entities.rs
+@@ -172,6 +172,24 @@ pub struct Promotion {
+     pub created_at: DateTime<Utc>,
+ }
+ 
++/// A durable, read-only answer about one promotion attempt. `evidence` keeps
++/// the complete promotion evidence; `summary` is intentionally only a short
++/// projection for agents that need a quick answer.
++#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
++pub struct PromotionReceipt {
++    pub id: String,
++    pub repo_id: String,
++    pub proposal_ids: String,
++    pub status: String,
++    pub summary: String,
++    pub revision_id: Option<String>,
++    pub revision_sequence: Option<i64>,
++    pub reason: Option<String>,
++    pub evidence: String,
++    pub created_at: DateTime<Utc>,
++    pub updated_at: DateTime<Utc>,
++}
++
+ #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+ pub struct OperationGraphNode {
+     pub id: String,
+diff --git a/aether-rs/crates/server/migrations/20260526000000_promotion_receipts.sql b/aether-rs/crates/server/migrations/20260526000000_promotion_receipts.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..1dd4d422947fb8f6557d45a6454cd7b47b25108b
+--- /dev/null
++++ b/aether-rs/crates/server/migrations/20260526000000_promotion_receipts.sql
+@@ -0,0 +1,14 @@
++CREATE TABLE aether_promotion_receipts (
++    id TEXT PRIMARY KEY,
++    repo_id TEXT NOT NULL REFERENCES aether_repositories(id),
++    proposal_ids TEXT NOT NULL DEFAULT '[]',
++    status TEXT NOT NULL DEFAULT 'PENDING',
++    summary TEXT NOT NULL DEFAULT 'Promotion is still being evaluated.',
++    revision_id TEXT,
++    revision_sequence INTEGER,
++    reason TEXT,
++    evidence TEXT NOT NULL DEFAULT '{}',
++    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
++    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
++);
++CREATE INDEX ix_aether_promotion_receipts_repo_id ON aether_promotion_receipts(repo_id);
+diff --git a/aether-rs/crates/server/migrations_pg/20260526000000_promotion_receipts.sql b/aether-rs/crates/server/migrations_pg/20260526000000_promotion_receipts.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..d50bcea702e944f4c6b80c519ac224473d94b485
+--- /dev/null
++++ b/aether-rs/crates/server/migrations_pg/20260526000000_promotion_receipts.sql
+@@ -0,0 +1,14 @@
++CREATE TABLE aether_promotion_receipts (
++    id TEXT PRIMARY KEY,
++    repo_id TEXT NOT NULL REFERENCES aether_repositories(id),
++    proposal_ids TEXT NOT NULL DEFAULT '[]',
++    status TEXT NOT NULL DEFAULT 'PENDING',
++    summary TEXT NOT NULL DEFAULT 'Promotion is still being evaluated.',
++    revision_id TEXT,
++    revision_sequence BIGINT,
++    reason TEXT,
++    evidence TEXT NOT NULL DEFAULT '{}',
++    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
++    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
++);
++CREATE INDEX ix_aether_promotion_receipts_repo_id ON aether_promotion_receipts(repo_id);
+diff --git a/aether-rs/crates/server/src/main.rs b/aether-rs/crates/server/src/main.rs
+index 169f7ff9b424784313dab6034810497fa5fa8e83..d6a4c30c25900d665afd79b90f07e865ad47ded7 100644
+--- a/aether-rs/crates/server/src/main.rs
++++ b/aether-rs/crates/server/src/main.rs
+@@ -17,7 +17,7 @@ use axum::{
+ #[cfg(feature = "db-sqlite")]
+ use models::entities::{
+     HeadResponse, PromotionListResponse, PromotionRequest, PromotionResponse, ProposalCreate,
+-    ProposalListResponse, ProposalResponse, ProposalStatus, Repository,
++    ProposalListResponse, ProposalResponse, ProposalStatus, PromotionReceipt, Repository,
+ };
+ #[cfg(feature = "db-sqlite")]
+ use serde::{Deserialize, Serialize};
+@@ -118,6 +118,10 @@ async fn main() -> anyhow::Result<()> {
+             "/v1/repos/:id/promotions",
+             get(list_promotions).post(request_promotion),
+         )
++        .route(
++            "/v1/repos/:id/promotions/:promotion_id/receipt",
++            get(get_promotion_receipt),
++        )
+         .route("/v1/repos/:id/commit_promotion", post(commit_promotion))
+         .layer(axum::middleware::from_fn(api_token_auth_middleware))
+         .with_state(state);
+@@ -637,6 +641,25 @@ async fn request_promotion(
+     );
+     let now = chrono::Utc::now();
+ 
++    // The receipt is created before any evaluation. It is an audit projection
++    // only: no later promotion decision reads this row.
++    let proposal_ids_json = serde_json::to_string(&payload.proposal_ids)
++        .unwrap_or_else(|_| "[]".to_string());
++    sqlx::query(
++        "INSERT INTO aether_promotion_receipts (id, repo_id, proposal_ids, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
++    )
++    .bind(&prom_id)
++    .bind(&id)
++    .bind(&proposal_ids_json)
++    .bind(now)
++    .bind(now)
++    .execute(&state.pool)
++    .await
++    .map_err(|e| {
++        tracing::error!("Failed to create promotion receipt: {}", e);
++        axum::http::StatusCode::INTERNAL_SERVER_ERROR
++    })?;
++
+     // 1. Resolve current repo
+     let repo = sqlx::query_as::<_, Repository>("SELECT * FROM aether_repositories WHERE id = ?")
+         .bind(&id)
+@@ -666,6 +689,16 @@ async fn request_promotion(
+     }
+ 
+     if proposals.is_empty() {
++        update_receipt(
++            &state.pool,
++            &prom_id,
++            services::promotion_receipt::classify(false, false, true),
++            None,
++            None,
++            Some("No pending proposals found to promote."),
++            &std::collections::HashMap::new(),
++        )
++        .await;
+         return Ok(Json(PromotionResponse {
+             promotion_id: prom_id,
+             success: false,
+@@ -905,6 +938,17 @@ async fn request_promotion(
+             });
+         }
+ 
++        update_receipt(
++            &state.pool,
++            &prom_id,
++            services::promotion_receipt::classify(false, false, true),
++            None,
++            None,
++            Some("Required gates failed or were missing."),
++            &db_evidence,
++        )
++        .await;
++
+         return Ok(axum::Json(PromotionResponse {
+             promotion_id: prom_id,
+             success: false,
+@@ -1073,6 +1117,17 @@ async fn request_promotion(
+         }
+     });
+ 
++    update_receipt(
++        &state.pool,
++        &prom_id,
++        services::promotion_receipt::classify(true, true, false),
++        Some(&head_id),
++        Some(new_seq),
++        None,
++        &db_evidence,
++    )
++    .await;
++
+     Ok(Json(PromotionResponse {
+         promotion_id: prom_id,
+         success: true,
+@@ -1085,6 +1140,81 @@ async fn request_promotion(
+         message: "Promotion successful.".to_string(),
+     }))
+ }
++
++#[cfg(feature = "db-sqlite")]
++async fn update_receipt(
++    pool: &SqlitePool,
++    receipt_id: &str,
++    outcome: services::promotion_receipt::ReceiptOutcome,
++    revision_id: Option<&str>,
++    revision_sequence: Option<i64>,
++    reason: Option<&str>,
++    evidence: &std::collections::HashMap<String, String>,
++) {
++    let (status, summary) = match outcome {
++        services::promotion_receipt::ReceiptOutcome::Promoted => (
++            "PROMOTED",
++            "Change made it in; see revision_id for the canonical revision.",
++        ),
++        services::promotion_receipt::ReceiptOutcome::Rejected => (
++            "REJECTED",
++            "Change did not make it in; see reason and evidence.",
++        ),
++        services::promotion_receipt::ReceiptOutcome::Failed => (
++            "FAILED",
++            "Promotion did not complete; see reason and evidence.",
++        ),
++        services::promotion_receipt::ReceiptOutcome::Pending => (
++            "PENDING",
++            "Promotion is still being evaluated.",
++        ),
++    };
++    let evidence_json = serde_json::to_string(evidence).unwrap_or_else(|_| "{}".to_string());
++    if let Err(error) = sqlx::query(
++        "UPDATE aether_promotion_receipts SET status = ?, summary = ?, revision_id = ?, revision_sequence = ?, reason = ?, evidence = ?, updated_at = ? WHERE id = ?",
++    )
++    .bind(status)
++    .bind(summary)
++    .bind(revision_id)
++    .bind(revision_sequence)
++    .bind(reason)
++    .bind(evidence_json)
++    .bind(chrono::Utc::now())
++    .bind(receipt_id)
++    .execute(pool)
++    .await
++    {
++        tracing::error!("Failed to update promotion receipt {}: {}", receipt_id, error);
++    }
++}
++
++#[cfg(feature = "db-sqlite")]
++async fn get_promotion_receipt(
++    Path((repo_id, promotion_id)): Path<(String, String)>,
++    State(state): State<Arc<AppState>>,
++) -> Result<(axum::http::StatusCode, Json<PromotionReceipt>), axum::http::StatusCode> {
++    let receipt = sqlx::query_as::<_, PromotionReceipt>(
++        "SELECT * FROM aether_promotion_receipts WHERE id = ? AND repo_id = ?",
++    )
++    .bind(promotion_id)
++    .bind(repo_id)
++    .fetch_optional(&state.pool)
++    .await
++    .map_err(|error| {
++        tracing::error!("Failed to fetch promotion receipt: {}", error);
++        axum::http::StatusCode::INTERNAL_SERVER_ERROR
++    })?;
++    receipt
++        .map(|receipt| {
++            let status = if receipt.status == "PENDING" {
++                axum::http::StatusCode::ACCEPTED
++            } else {
++                axum::http::StatusCode::OK
++            };
++            (status, Json(receipt))
++        })
++        .ok_or(axum::http::StatusCode::NOT_FOUND)
++}
+ #[cfg(feature = "db-sqlite")]
+ async fn list_promotions(
+     Path(id): Path<String>,
+@@ -1481,4 +1611,3 @@ mod security_tests {
+         ));
+     }
+ }
+-
+diff --git a/aether-rs/crates/services/src/lib.rs b/aether-rs/crates/services/src/lib.rs
+index e225777c70d987c578a7356b25653a444b66b045..4250930ac767ef00f48b85cf5864b60e057e8483 100644
+--- a/aether-rs/crates/services/src/lib.rs
++++ b/aether-rs/crates/services/src/lib.rs
+@@ -1,6 +1,7 @@
+ pub mod gate_runner;
+ pub mod promotion_engine;
+ pub mod promotion_orchestrator;
++pub mod promotion_receipt;
+ pub mod trust_service;
+ 
+ // Backend-specific type aliases.
+diff --git a/aether-rs/crates/services/src/promotion_receipt.rs b/aether-rs/crates/services/src/promotion_receipt.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f263d933d6f1518244e3edb140fbd5b0c75da3bf
+--- /dev/null
++++ b/aether-rs/crates/services/src/promotion_receipt.rs
+@@ -0,0 +1,56 @@
++//! Receipt classification is deliberately downstream of promotion.
++//!
++//! The matching implementation is also supplied as a proved Rattle crate in
++//! `aether-rs/rattle/promotion_receipt`. Keeping this adapter pure makes the
++//! receipt unable to influence candidate ordering, gates, scoring, or CAS.
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ReceiptOutcome {
++    Pending,
++    Promoted,
++    Rejected,
++    Failed,
++}
++
++impl ReceiptOutcome {
++    pub fn as_str(self) -> &'static str {
++        match self {
++            Self::Pending => "pending",
++            Self::Promoted => "promoted",
++            Self::Rejected => "rejected",
++            Self::Failed => "failed",
++        }
++    }
++}
++
++/// Classify an already-computed promotion result. `has_revision` is only true
++/// after the canonical head commit succeeds; no receipt state is consulted by
++/// the promotion engine.
++pub fn classify(success: bool, has_revision: bool, has_reason: bool) -> ReceiptOutcome {
++    if success && has_revision {
++        ReceiptOutcome::Promoted
++    } else if !success && has_reason {
++        ReceiptOutcome::Rejected
++    } else if !success {
++        ReceiptOutcome::Failed
++    } else {
++        ReceiptOutcome::Pending
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{classify, ReceiptOutcome};
++
++    #[test]
++    fn classifies_only_a_committed_revision_as_promoted() {
++        assert_eq!(classify(true, true, false), ReceiptOutcome::Promoted);
++        assert_eq!(classify(true, false, false), ReceiptOutcome::Pending);
++    }
++
++    #[test]
++    fn distinguishes_rejection_from_unexplained_failure() {
++        assert_eq!(classify(false, false, true), ReceiptOutcome::Rejected);
++        assert_eq!(classify(false, false, false), ReceiptOutcome::Failed);
++    }
++}
+diff --git a/aether-rs/rattle/promotion_receipt/BUILD.bazel b/aether-rs/rattle/promotion_receipt/BUILD.bazel
+new file mode 100644
+index 0000000000000000000000000000000000000000..2136f20613cff332bc0885f5f1a2c9bd2751e6dc
+--- /dev/null
++++ b/aether-rs/rattle/promotion_receipt/BUILD.bazel
+@@ -0,0 +1,7 @@
++load("@rattle//bazel:rules.bzl", "rattle_library")
++
++rattle_library(
++    name = "promotion_receipt",
++    srcs = glob(["src/**/*.rt"]),
++    deps = ["@rattle//library/std"],
++)
+diff --git a/aether-rs/rattle/promotion_receipt/src/lib.rt b/aether-rs/rattle/promotion_receipt/src/lib.rt
+new file mode 100644
+index 0000000000000000000000000000000000000000..26d60eba3a5a1594b1c5f1eae1b3db3e5dd2405d
+--- /dev/null
++++ b/aether-rs/rattle/promotion_receipt/src/lib.rt
+@@ -0,0 +1,16 @@
++#![targets("x86_64-linux")]
++
++// Decision logic for the short receipt answer. A committed revision is the
++// only promoted state; a reason without a commit is a rejection, and an
++// unexplained incomplete result remains a failure/pending state for callers.
++pub fn classify(success: bool, has_revision: bool, has_reason: bool) -> u8 {
++    if success && has_revision {
++        1
++    } else if !success && has_reason {
++        2
++    } else if !success {
++        3
++    } else {
++        0
++    }
++}

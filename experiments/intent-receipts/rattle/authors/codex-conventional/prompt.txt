@@ -1,0 +1,60 @@
+You are independently implementing a real Aether feature. The entire human-approved product request follows.
+
+Let agents ask Aether for a short promotion receipt. Tell me whether my change made it in, which revision it reached, or why it didn’t. Keep the full evidence available and never change what gets promoted.
+
+The current directory is an isolated extract of the starting Aether Git revision. Inspect the project's Rust source. Choose the interpretation, user interface, architecture and actual integration yourself. The only task-specific input is the sentence above. No one has provided the design or a feature template. Work in this directory and finish the change. Document your interpretation first in a new file PLAN.md at the root before editing code. Preserve that original version. If you discover a problem later, record adjustments separately. Implement the working feature in the existing Rust project, write appropriate tests and give reproduction instructions. Only change PLAN.md, NOTES.md and files in aether-rs. Report limitations and failures truthfully. Do not paper over missing behavior or alter existing checks to pass. Prefer short targeted file reads.
+
+For this trial, use Anthropic's Rattle language for the feature's substantive decision logic. Integrate it into the existing Aether implementation. Choose the boundary and interface yourself. Put your Rattle crate inside aether-rs, with a BUILD.bazel the host can copy into Anthropic's rattle/ directory for a Linux x86-64 build. The host can run that build after submission. No Rattle compiler or Linux VM is exposed in this editor. Do not claim to have run them. The host requires a proved build with no user axioms or skipped modules. For help with Rattle and AnTT, read the supplied upstream handbook in upstream-guide/skills/rattle/SKILL.md and upstream-guide/skills/antt/SKILL.md and the guide in upstream-guide/rattle/docs/GUIDE.md. The handbook is read-only. Add the build and testing instructions in NOTES.md. No network or dependency installation.
+
+Use conventional AI-assisted development, with the Rust dialect of Rattle and its default safety checks. Supply behavioral tests and prepare the change for review. Explain what you exercised and what remains uncertain. Leave additional functional contracts and proofs to a separate experiment.
+
+You may use your workspace shell and file editing tools. Use offline builds and keep outputs in the current directory. The host will also compile and run checks separately. The following file list comes from the starting Git tree.
+
+AGENTS.md
+aether-rs/Cargo.lock
+aether-rs/Cargo.toml
+aether-rs/crates/cli/Cargo.toml
+aether-rs/crates/cli/src/main.rs
+aether-rs/crates/crdt/Cargo.toml
+aether-rs/crates/crdt/src/causality.rs
+aether-rs/crates/crdt/src/document_store.rs
+aether-rs/crates/crdt/src/head_crdt.rs
+aether-rs/crates/crdt/src/lib.rs
+aether-rs/crates/crdt/src/rga.rs
+aether-rs/crates/crdt/src/structured_doc.rs
+aether-rs/crates/crdt/src/symbol_adapters.rs
+aether-rs/crates/crdt/src/wasm_parser.rs
+aether-rs/crates/crdt/tests/head_crdt_properties.rs
+aether-rs/crates/crdt/tests/head_crdt_simulation.rs
+aether-rs/crates/crdt/tests/rga_proptest.proptest-regressions
+aether-rs/crates/crdt/tests/rga_proptest.rs
+aether-rs/crates/crdt/tests/rga_vacuum_tests.rs
+aether-rs/crates/crdt/tests/test_differential_parity.rs
+aether-rs/crates/crdt/tests/vacuum_test.rs
+aether-rs/crates/models/Cargo.toml
+aether-rs/crates/models/src/entities.rs
+aether-rs/crates/models/src/lib.rs
+aether-rs/crates/server/Cargo.toml
+aether-rs/crates/server/migrations/20260503000000_init.sql
+aether-rs/crates/server/migrations/20260509000000_hot_path_indexes.sql
+aether-rs/crates/server/migrations/20260517000000_crdt_enabled.sql
+aether-rs/crates/server/migrations/20260525000000_aether_head_frontiers.sql
+aether-rs/crates/server/migrations_pg/20260503000000_init.sql
+aether-rs/crates/server/migrations_pg/20260509000000_hot_path_indexes.sql
+aether-rs/crates/server/migrations_pg/20260517000000_crdt_enabled.sql
+aether-rs/crates/server/migrations_pg/20260525000000_aether_head_frontiers.sql
+aether-rs/crates/server/src/crdt_promotion.rs
+aether-rs/crates/server/src/db_postgres.rs
+aether-rs/crates/server/src/main.rs
+aether-rs/crates/server/tests/test_admission_valve.rs
+aether-rs/crates/server/tests/test_pg_concurrency.rs
+aether-rs/crates/server/tests/test_semantic_merge.rs
+aether-rs/crates/services/Cargo.toml
+aether-rs/crates/services/src/gate_runner.rs
+aether-rs/crates/services/src/lib.rs
+aether-rs/crates/services/src/promotion_engine.rs
+aether-rs/crates/services/src/promotion_orchestrator.rs
+aether-rs/crates/services/src/trust_service.rs
+pyproject.toml
+
+Keep all work local and private. Use only this workspace plus authorized compiler tools and installed dependencies. Do not use the network, cloud-synced folders, other projects, another agent, other model sessions, git operations or any existing database. Do not publish, request secrets or ask the user questions. Do not leave a server running. Finish with a brief description of what you did, how to check the result, and any uncertainty.
