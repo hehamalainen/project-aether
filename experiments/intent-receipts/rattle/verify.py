@@ -20,6 +20,7 @@ import candidate  # noqa: E402
 import cases  # noqa: E402
 import challenge  # noqa: E402
 import check  # noqa: E402
+import counterexample  # noqa: E402
 import frames  # noqa: E402
 import gate  # noqa: E402
 import mutate  # noqa: E402
@@ -73,7 +74,7 @@ def report_ok(report, text, files):
                 and report["axiom_file"] is False, "recorded executable and verdict differ")
 
 
-def faults(tmp):
+def faults():
     source = native.sources(HERE / "port")
     stages = unpack(R / "implementation.json.gz")
     for key, trial in stages.items():
@@ -161,6 +162,8 @@ def promotion(tmp, rust=False, program=None):
     print("Aether accepted the 34-file package at revision 2. Restart and recorded rebuild match.")
     replay_denial(tmp, "refusal", run)
     replay_denial(tmp, "drift", run)
+    changed = counterexample.explain(read(R / "drift/difference.json"))
+    print(sum(changed.values()), "generated answers change solely on currentness under the weaker rule.")
     sent, wanted, stats = cases.vectors()
     core = run / "canonical" / check.CORE
     result = stats["expected_sha256"]
@@ -235,7 +238,7 @@ def main():
     inventory()
     with tempfile.TemporaryDirectory() as d:
         tmp = Path(d).resolve()
-        faults(tmp)
+        faults()
         promotion(tmp, args.rust, args.program.resolve() if args.program else None)
         experiment(tmp, args.tokens)
     print("Replayed the records. Use replicate.py for new proof checks and live database runs.")

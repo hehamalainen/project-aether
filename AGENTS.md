@@ -35,6 +35,8 @@
 
 Run `python3 -B experiments/intent-receipts/verify.py` from a full clone for the Git, source, transcript and database replay. No model or live service is needed. The [study guide](experiments/intent-receipts/README.md) covers optional local Verus, tokenizer and PostgreSQL runs. The feature and protected server are stored as independent experimental patches against a pinned revision.
 
+Run `python3 -B -S experiments/intent-receipts/rattle/verify.py` for the [Rattle follow-up](experiments/intent-receipts/rattle/README.md). Run `python3 -B -S experiments/intent-receipts/rattle/counterexample.py` to recreate the changed head decision. The [replication guide](experiments/intent-receipts/rattle/REPRODUCE.md) separates offline evidence, native Linux proofs, PostgreSQL and optional live author sessions.
+
 ### Offline proof experiment
 
 Run `python3 -B experiments/proof-retry-cost/audit.py` for the six token comparisons. Run `python3 -B experiments/proof-retry-cost/verification/replay.py` to reconstruct the two proof edits or add `--verus /absolute/path/to/verus` to verify them. See the [experiment guide](experiments/proof-retry-cost/README.md) for scope and toolchain details. These commands do not call models.

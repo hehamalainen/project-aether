@@ -1,13 +1,15 @@
 # Reproducing the promotion receipt experiment
 
+For the separate [Rattle and AnTT follow-up](rattle/REPRODUCE.md), use the same full checkout.
+
 The experiment has three different replication targets. The recorded evidence should replay exactly. Rebuilding and executing the same source should reproduce the behavior, with new IDs, times and token counts. Fresh model sessions produce new observations and may reach different solutions.
 
 ## 1. Check the saved Git evidence
 
-Use an unprivileged user. Choose a local, nonsynced working directory. If you have the Git bundle, clone it like a repository.
+Use an unprivileged user. Choose a local, nonsynced working directory. Start with the public repository. An existing complete Git bundle also works in place of the URL.
 
 ~~~sh
-git clone ./aether-intent-receipts.bundle aether-receipts
+git clone https://github.com/hehamalainen/project-aether.git aether-receipts
 cd aether-receipts
 git fsck --full --strict
 ~~~

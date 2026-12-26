@@ -8,6 +8,8 @@ A human chose and approved [one request](protocol/intent.txt).
 
 Four fresh sessions started from the same public Aether revision. One Codex and one Google Antigravity session worked on each development path. The authors chose the interface, integration and, on the proof path, the mathematics. There was no prewritten receipt implementation or product specification in their workspaces. The study also had an agent coordinator, separate reviewer and resolver roles, a prepared evaluation workload, and an experimental Aether promotion controller. The human did not review the code.
 
+**[We tried the same request with Rattle and AnTT](rattle/README.md).** The working port matched Rust on 111,569 generated inputs. When we deliberately weakened the code and its mathematical definition together, Rattle proved the changed behavior. A separate comparison stopped the promotion. [Replay both outcomes](rattle/REPRODUCE.md).
+
 ## Try it from Git
 
 Use a **full clone** which includes the study commits and their parent. Run from the repository root with Git and Python 3.11 or later.

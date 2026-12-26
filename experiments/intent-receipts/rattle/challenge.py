@@ -20,7 +20,8 @@ def classify(log, code, function):
     goals = re.findall(r"^    goal ([^:\n]+)", log, re.M)
     if code == 0:
         outcome = "built"
-    elif code == 1 and failures == [function] and goals:
+    elif (code == 1 and failures == [function] and goals
+          and len(re.findall(r"^error(?:\[\w+\])?:", log, re.M)) == 1):
         outcome = "proof rejected"
     else:
         outcome = "other failure"

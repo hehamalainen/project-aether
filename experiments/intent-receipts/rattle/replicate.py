@@ -14,6 +14,7 @@ sys.path.insert(0, str(HERE))
 
 import candidate  # noqa: E402
 import challenge  # noqa: E402
+import counterexample  # noqa: E402
 import frames  # noqa: E402
 import measure  # noqa: E402
 import native  # noqa: E402
@@ -84,6 +85,7 @@ def replicate(opt):
                    "--intent", KIT / "protocol/intent.txt", "--offline")
     refusal.submit(trial, verus, out / "refusal")
     refusal.submit(trial, verus, out / "drift", both=True)
+    counterexample.explain(native.read(out / "drift/difference.json"), out / "drift/bin/receipt-engine")
     product.materialize(out, out / "product-target", config, offline=True)
     measure.measure(out, opt.tokens)
     frames.process(out)

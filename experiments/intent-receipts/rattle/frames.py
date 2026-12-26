@@ -55,17 +55,22 @@ class Request(BytesIO):
     def attempt(self):
         return self.many(self.blob), self.maybe(), self.blob()
 
-    def decode(self):
+    def decode(self, *, ignore_sequence=False):
         opcode = self.byte()
         if opcode == 2:
             head = (self.maybe(), self.word())
             row = (self.blob(), self.word())
-            expected = bytes([head == row, self.flag()])
+            current = head[0] == row[0] if ignore_sequence else head == row
+            expected = bytes([current, self.flag()])
             name = "head_flags"
         elif opcode == 1:
-            raw, expected = cases.record(
-                self.blob(), self.byte(), self.byte(), self.flag(), self.maybe(), self.word(),
-                self.many(self.row), self.many(self.gate), self.many(self.attempt))
+            args = (self.blob(), self.byte(), self.byte(), self.flag(), self.maybe(), self.word(),
+                    self.many(self.row), self.many(self.gate), self.many(self.attempt))
+            raw, expected = cases.record(*args)
+            ordinal, = struct.unpack_from("<Q", expected)
+            if ignore_sequence and ordinal:
+                current = args[4] == args[6][ordinal - 1][2]
+                expected = expected[:8] + bytes([current]) + expected[9:]
             native.require(raw == self.getvalue(), "non-canonical request")
             name = "receipt"
         else:
