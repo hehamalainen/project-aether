@@ -1,0 +1,9 @@
+# Extra check after the first missing explanations
+
+The original 66 known-subject queries and their scoring remain fixed. This is a new test motivated by the first observed failure. It checks persistence and attribution across retries. The repair agents received the original missing-record counterexample. They did not receive these exact inputs, gate names, output markers, order, script or scoring. They could independently test similar cases. This case is neither a random draw nor a preregistered primary outcome.
+
+Use a clean database per executable. In each of two repositories, one scalar and one CRDT, submit three separate changes. Refuse the first with one named gate and the second with a different one. Each gate writes its own diagnostic to standard error. Disable the gates, retry the second followed by the first, then attempt the third. After each of the five steps, retrieve both receipts and their evidence. This yields 20 lookup pairs per executable. The servers receive the same inputs. Whether a retry can succeed depends on the active promotion policy.
+
+Compare the HTTP status of each promotion, proposal states, included and excluded members, head sequence, scores and snapshot contents against the unmodified public binary. Compare each receipt with its repository's observed membership and revision. Count evidence only when the matching gate name, failure, exit status and original diagnostic are available together. In 18 queries the subject has already experienced a denial. In two queries it has yet to be denied. Check both groups for a diagnostic from the other subject. A failed gate does not imply the change can never land.
+
+Retain the original outcomes and any unexpected failures. The new probe contributes no tokens to the first experiment. Temporary storage roots in optional evidence are replaced by a fixture URI. Run the program without binary arguments to analyze an existing directory of captures.
