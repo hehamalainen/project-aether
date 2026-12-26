@@ -1,0 +1,61 @@
+[
+  {
+    "commit_body": "tree e6b5ba33fafd87096104dd5cb6a7b08e4c16f877\nparent 545c0ab361c03fb5bc5a5f239eded6123025560b\nauthor Codex <codex@localhost> 1798282920 +0200\ncommitter Codex <codex@localhost> 1798282920 +0200\n\ndocs: record intent, study design, prompts and measurement workload before public generation\n",
+    "export": "c18fb3324d5d383a596dcbd407c3ca7093b27e52",
+    "original_blobs": {
+      "experiments/intent-receipts/protocol/generate.py": "1279324bf1e07a2f8a5c7eb88aae35218a05ec96"
+    },
+    "study": "2167ff2299de8927ec53b66626e895a517404f06"
+  },
+  {
+    "commit_body": "tree 093a502932cbc9d47e3bfd9bca61de7f6c2e70b4\nparent 2167ff2299de8927ec53b66626e895a517404f06\nauthor Codex <codex@localhost> 1798296595 +0200\ncommitter Codex <codex@localhost> 1798296595 +0200\n\ntest: preserve four first attempts and the pre-review observations\n",
+    "export": "2d1ca58ed410cf15d06231f24005f80a950c6a7f",
+    "original_blobs": {
+      "experiments/intent-receipts/protocol/generate.py": "1279324bf1e07a2f8a5c7eb88aae35218a05ec96",
+      "experiments/intent-receipts/rebuild.py": "2709ca328fc6ed5a5e07af6f0614ca6110218bb0"
+    },
+    "study": "9d64eeec6b73ed3cd262f6244576d814a3534320"
+  },
+  {
+    "commit_body": "tree 1c8322f15ee014f518727ca6446eaee4ceaf3f96\nparent 9d64eeec6b73ed3cd262f6244576d814a3534320\nauthor Codex <codex@localhost> 1798296595 +0200\ncommitter Codex <codex@localhost> 1798296595 +0200\n\nfeat: record independent review, formal resolution and opt-in Aether gate\n",
+    "export": "9ee4e9a7800d5f4ced61d6b16721a73f081697eb",
+    "original_blobs": {
+      "experiments/intent-receipts/protocol/generate.py": "1279324bf1e07a2f8a5c7eb88aae35218a05ec96",
+      "experiments/intent-receipts/rebuild.py": "2709ca328fc6ed5a5e07af6f0614ca6110218bb0"
+    },
+    "study": "2f1743039126b15c36b61ddd3be2ab131b594f20"
+  },
+  {
+    "commit_body": "tree cd69e0452f7f46626ea2887d51f66bcfdc782cc6\nparent 2f1743039126b15c36b61ddd3be2ab131b594f20\nauthor Codex <codex@localhost> 1798296645 +0200\ncommitter Codex <codex@localhost> 1798296645 +0200\n\ntest: build the measured binary from canonical files read back from Aether\n",
+    "export": "e323f1df1838bbaf975cd739a80eb846ef3285c2",
+    "original_blobs": {
+      "experiments/intent-receipts/protocol/generate.py": "1279324bf1e07a2f8a5c7eb88aae35218a05ec96",
+      "experiments/intent-receipts/rebuild.py": "2709ca328fc6ed5a5e07af6f0614ca6110218bb0"
+    },
+    "study": "1aa5e61515042d29de8f4269c698d8eaf25e0b78"
+  },
+  {
+    "commit_body": "tree af0e2e3ebd9d189c9717b0ae29f8ac1b0fa9d49c\nparent 1aa5e61515042d29de8f4269c698d8eaf25e0b78\nauthor Codex <codex@localhost> 1798311824 +0200\ncommitter Codex <codex@localhost> 1798311824 +0200\n\ntest: preserve first promotion, missing reasons and paired mutation results\n",
+    "export": "f950ed71c91b712fd56d97294bf5d966da4f7d7d",
+    "original_blobs": {
+      "experiments/intent-receipts/protocol/generate.py": "1279324bf1e07a2f8a5c7eb88aae35218a05ec96",
+      "experiments/intent-receipts/rebuild.py": "2709ca328fc6ed5a5e07af6f0614ca6110218bb0"
+    },
+    "study": "c06824d948cf0ec75ba8e87ec0d451682db694aa"
+  },
+  {
+    "commit_body": "tree 64ff6f27c72036f8a746b2f8a07f35a30eab07c7\nparent c06824d948cf0ec75ba8e87ec0d451682db694aa\nauthor Codex <codex@localhost> 1798311939 +0200\ncommitter Codex <codex@localhost> 1798311939 +0200\n\ntest: freeze a separate two-subject retry probe before measuring repairs\n",
+    "export": "2f45be2d2ff1d7f0260ac6d595f8f8ed975ed1c7",
+    "original_blobs": {
+      "experiments/intent-receipts/protocol/generate.py": "1279324bf1e07a2f8a5c7eb88aae35218a05ec96",
+      "experiments/intent-receipts/rebuild.py": "2709ca328fc6ed5a5e07af6f0614ca6110218bb0"
+    },
+    "study": "f82ab39d6aba471e546f2ef94ceda84b86e0b24d"
+  },
+  {
+    "commit_body": "tree 0053d075b194daf1e1dbebc4182223d420cd3420\nparent f82ab39d6aba471e546f2ef94ceda84b86e0b24d\nauthor Codex <codex@localhost> 1798312416 +0200\ncommitter Codex <codex@localhost> 1798312416 +0200\n\nfeat: retain failed evaluation evidence in two independent receipt repairs\n",
+    "export": "9790f558fa07751d16e63de8879d5b42920c4729",
+    "original_blobs": {},
+    "study": "0a7dc6e4c06a04a5d4dd054ff4357b9203ca2351"
+  }
+]

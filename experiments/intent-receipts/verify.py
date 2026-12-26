@@ -16,6 +16,7 @@ import sys
 import tempfile
 
 import rebuild
+import provenance
 from rebuild import ARMS, BASE, KIT, REPO, checkout, digest, initial_files, manifest
 from generate import git, prompt
 from materialize import materialize
@@ -44,27 +45,17 @@ def sha(path):
 
 def check_git(files):
     require(manifest(files) == read(P / "inputs.json"), "unexpected starting source")
-    require(git("rev-parse", DESIGN + "^").decode().strip() == BASE, "wrong protocol parent")
+    aliases = provenance.verify(BASE)
+    require(git("rev-parse", aliases[DESIGN] + "^").decode().strip() == BASE, "wrong protocol parent")
     for revision, names in [
-        (DESIGN, list(P.glob("*.txt")) + [P / x for x in ("inputs.json", "DESIGN.md",
+        (DESIGN, list(P.glob("*.txt")) + [P / x for x in ("inputs.json", "generate.py", "DESIGN.md",
                                                            "measurement-plan.md", "workload.md")]
          + [M / x for x in ("collect.py", "reference.py", "protocol.py", "local.py", "PROTOCOL.md")]),
         (PROBE, [M / "retry_probe.py", M / "RETRY.md"]),
     ]:
-        git("merge-base", "--is-ancestor", revision, "HEAD")
         for path in names:
-            require(git("show", f"{revision}:{path.relative_to(REPO).as_posix()}") == path.read_bytes(),
-                    "drift in frozen file " + path.name)
-    # The release launcher rejects all home Library output on this host.
-    # Preserve the exact study launcher in the pre-generation commit.
-    generator = P / "generate.py"
-    source = git("show", f"{DESIGN}:{generator.relative_to(REPO).as_posix()}")
-    require(digest(source) == "5f423dcf2b0b882cde6fecb62af00b512cbaf3f59b5e0e74603c736b702da628",
-            "different original launcher")
-    old, new = source.splitlines(), generator.read_bytes().splitlines()
-    edits = [(x, y) for x, y in zip(old, new, strict=True) if x != y]
-    require(len(edits) == 1 and edits[0][0].startswith(b"    if root.is_relative_to(REPO)")
-            and edits[0][1].startswith(b"    if root.is_relative_to(REPO)"), "changed launcher")
+            ref = f"{aliases[revision]}:{path.relative_to(REPO).as_posix()}"
+            require(git("show", ref) == path.read_bytes(), "changed release input " + path.name)
     print(f"Git baseline {BASE[:12]} and {len(files)} source inputs match")
 
 
