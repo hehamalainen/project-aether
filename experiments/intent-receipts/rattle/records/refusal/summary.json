@@ -1,0 +1,17 @@
+{
+  "change": "ignore current sequence",
+  "http": 400,
+  "promotions": 1,
+  "rattle": {
+    "failed_functions": [
+      "is_current"
+    ],
+    "goals": [
+      "returns, line 36"
+    ],
+    "result": "proof rejected"
+  },
+  "revision_after_restart": 1,
+  "revision_before": 1,
+  "verus": 27
+}

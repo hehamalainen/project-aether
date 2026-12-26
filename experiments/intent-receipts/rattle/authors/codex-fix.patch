@@ -1,0 +1,10 @@
+--- a/src/lib.rt
++++ b/src/lib.rt
+@@ -1,6 +1,6 @@
+ #![targets("x86_64-linux")]
+ 
+-ghost { from native.Bool use eqb; };
++
+ 
+ #[total]
+ pub fn decide(status: u8, included: bool, excluded: bool) -> u8

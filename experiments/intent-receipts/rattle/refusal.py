@@ -14,6 +14,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent / "promotion")]
 
 import candidate  # noqa: E402
 import challenge  # noqa: E402
+import drift  # noqa: E402
 import gate  # noqa: E402
 import native  # noqa: E402
 import run as controller  # noqa: E402
@@ -23,16 +24,18 @@ FAULT = 5
 MAIN = "aether_rattle/port/src/main.rt"
 
 
-def evidence(run, positive):
+def evidence(run, positive, *, both=False):
     read, require = gate.read, gate.require
     plan = read(run / "plan.json")
     reference = read(positive / "plan.json")
     actual, expected = plan["candidate"], reference["candidate"]
     require(actual.keys() == expected.keys() and
-            [k for k in actual if actual[k] != expected[k]] == [MAIN], "unexpected changed files")
+            {k for k in actual if actual[k] != expected[k]} == ({MAIN, drift.SPEC} if both else {MAIN}), "unexpected changed files")
     good = controller.load(positive, "candidate")
     bad = controller.load(run, "candidate")
     require(bad[MAIN].decode() == challenge.mutate.challenge(good[MAIN].decode(), FAULT), "unexpected fault")
+    if both:
+        require(bad[drift.SPEC].decode() == drift.change(good[drift.SPEC].decode()), "different definition")
     require({**plan, "candidate": expected} == reference, "different controller or policy")
     db = read(run / "postgres.json")
     http = run / "http"
@@ -70,19 +73,26 @@ def evidence(run, positive):
             and checks[0]["argv"] == candidate.COMMAND and checks[0]["stdout"] == native.digest(stdout)
             and checks[0]["stderr"] == native.digest(stderr)
             and read(audit / "decision.json")["error"] == "test command 0 failed", "wrong gate")
-    report = read(stdout)["build"]
-    failed = challenge.classify(stderr.read_text(), report["exit"], challenge.FUNCTIONS[FAULT - 1])
+    if both:
+        report = read(run.parent / "changed/build.json")
+        failed = drift.audit(run.parent, report, stderr.read_text())
+    else:
+        report = read(stdout)["build"]
+        failed = challenge.classify(stderr.read_text(), report["exit"], challenge.FUNCTIONS[FAULT - 1])
+        require(failed["result"] == "proof rejected", "not a Rattle proof failure")
     require(report["files"] == native.sources(run / "candidate/aether_rattle/port")
-            and report["bazel"] == native.BAZEL and report["command"] == native.options()
-            and failed["result"] == "proof rejected", "not a Rattle proof failure")
+            and report["bazel"] == native.BAZEL and report["command"] == native.options(),
+            "different Rattle sources or build options")
     return {"change": challenge.mutate.FAULTS[FAULT - 1][0], "verus": verified,
             "rattle": failed, "http": statuses["fault"], "revision_before": before["sequence"],
             "revision_after_restart": db["repo"]["sequence"], "promotions": len(db["promotions"])}
 
 
-def submit(trial, verus, out):
+def submit(trial, verus, out, *, both=False):
     src = out / "input"
     candidate.assemble(src, fault=FAULT)
+    if both:
+        drift.run(out, native.read(trial.parent / "rattle-settings.json"))
     run = out / "run"
     args = SimpleNamespace(run=run, server=trial / "proof-server", verus=verus,
                            base=trial / "base", author=src / "source", spec=src / "handoff.json",
@@ -114,7 +124,7 @@ def submit(trial, verus, out):
                 client.root = api
                 call("restart", root + "/head")
                 controller.audit(url, repo, run)
-    summary = evidence(run, trial / "run")
+    summary = evidence(run, trial / "run", both=both)
     native.write(out / "summary.json", summary)
     print(json.dumps(summary), flush=True)
 
@@ -123,5 +133,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     for key in ("promotion", "verus", "out"):
         cli.add_argument("--" + key, type=lambda s: Path(s).resolve(), required=True)
+    cli.add_argument("--change-spec", action="store_true")
     opt = cli.parse_args()
-    submit(opt.promotion, opt.verus, opt.out)
+    submit(opt.promotion, opt.verus, opt.out, both=opt.change_spec)

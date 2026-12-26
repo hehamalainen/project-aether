@@ -1,0 +1,62 @@
+{
+  "accepted": {
+    "cli": "prop_e112292f0e0e \u00b7 promoted (PROMOTED)\nReached revision 1 \u00b7 head_059fb824d7ad \u00b7 prom_ce0e3375c944\n/v1/repos/repo_da2cab64451e/proposals/prop_e112292f0e0e/receipt/evidence",
+    "earlier_failure_available": true,
+    "head": 1,
+    "response": {
+      "evidence_url": "/v1/repos/repo_da2cab64451e/proposals/prop_e112292f0e0e/receipt/evidence",
+      "incomplete_history": false,
+      "made_it_in": true,
+      "outcome": "promoted",
+      "proposal_id": "prop_e112292f0e0e",
+      "proposal_status": "PROMOTED",
+      "repo_id": "repo_da2cab64451e",
+      "revision": {
+        "head_id": "head_059fb824d7ad",
+        "head_sequence": 1,
+        "is_current_head": true,
+        "promotion_id": "prom_ce0e3375c944"
+      }
+    }
+  },
+  "cli_sha256": "6ec81a2f097901cc49b112b37356d6bc3856cefc38571459df0b5880fe1dfd30",
+  "denied": {
+    "cli": "prop_e112292f0e0e \u00b7 in_progress (PENDING)\nA gate failed or errored on a recorded attempt.\n/v1/repos/repo_da2cab64451e/proposals/prop_e112292f0e0e/receipt/evidence",
+    "earlier_failure_available": true,
+    "head": 0,
+    "response": {
+      "evidence_url": "/v1/repos/repo_da2cab64451e/proposals/prop_e112292f0e0e/receipt/evidence",
+      "incomplete_history": false,
+      "made_it_in": false,
+      "outcome": "in_progress",
+      "proposal_id": "prop_e112292f0e0e",
+      "proposal_status": "PENDING",
+      "reason": {
+        "code": "gate_failed",
+        "summary": "A gate failed or errored on a recorded attempt."
+      },
+      "repo_id": "repo_da2cab64451e"
+    }
+  },
+  "later": {
+    "cli": "prop_e112292f0e0e \u00b7 promoted (PROMOTED)\nReached revision 1 \u00b7 head_059fb824d7ad \u00b7 prom_ce0e3375c944\n/v1/repos/repo_da2cab64451e/proposals/prop_e112292f0e0e/receipt/evidence",
+    "earlier_failure_available": true,
+    "head": 2,
+    "response": {
+      "evidence_url": "/v1/repos/repo_da2cab64451e/proposals/prop_e112292f0e0e/receipt/evidence",
+      "incomplete_history": false,
+      "made_it_in": true,
+      "outcome": "promoted",
+      "proposal_id": "prop_e112292f0e0e",
+      "proposal_status": "PROMOTED",
+      "repo_id": "repo_da2cab64451e",
+      "revision": {
+        "head_id": "head_059fb824d7ad",
+        "head_sequence": 1,
+        "is_current_head": false,
+        "promotion_id": "prom_ce0e3375c944"
+      }
+    }
+  },
+  "server_sha256": "6512cf593b2a228a6b4b60eaa1c0f17d895f330232711c6766e98b83f96b05b3"
+}

@@ -1,0 +1,170 @@
+[
+  {
+    "change": "match prefixes",
+    "expected_function": "same_id",
+    "failed_functions": [
+      "same_id"
+    ],
+    "goals": [
+      "returns, line 17"
+    ],
+    "index": 1,
+    "result": "proof rejected"
+  },
+  {
+    "change": "prefer last inclusion",
+    "expected_function": "landing",
+    "failed_functions": [
+      "landing"
+    ],
+    "goals": [
+      "loop-row-preserved, line 54"
+    ],
+    "index": 2,
+    "result": "proof rejected"
+  },
+  {
+    "change": "ignore inclusion if active",
+    "expected_function": "outcome",
+    "failed_functions": [
+      "outcome"
+    ],
+    "goals": [
+      "returns, line 141"
+    ],
+    "index": 3,
+    "result": "proof rejected"
+  },
+  {
+    "change": "choose first history row",
+    "expected_function": "landing",
+    "failed_functions": [
+      "landing"
+    ],
+    "goals": [
+      "loop-row-preserved, line 54"
+    ],
+    "index": 4,
+    "result": "proof rejected"
+  },
+  {
+    "change": "ignore current sequence",
+    "expected_function": "is_current",
+    "failed_functions": [
+      "is_current"
+    ],
+    "goals": [
+      "returns, line 36"
+    ],
+    "index": 5,
+    "result": "proof rejected"
+  },
+  {
+    "change": "claim every batch",
+    "expected_function": "applies",
+    "failed_functions": [
+      "applies"
+    ],
+    "goals": [
+      "returns, line 94"
+    ],
+    "index": 6,
+    "result": "proof rejected"
+  },
+  {
+    "change": "forget gate errors",
+    "expected_function": "gate_failure",
+    "failed_functions": [
+      "gate_failure"
+    ],
+    "goals": [
+      "loop-gate-preserved, line 101"
+    ],
+    "index": 7,
+    "result": "proof rejected"
+  },
+  {
+    "change": "mask a failure",
+    "expected_function": "fallback",
+    "failed_functions": [
+      "fallback"
+    ],
+    "goals": [
+      "returns-then-failed, line 149"
+    ],
+    "index": 8,
+    "result": "proof rejected"
+  },
+  {
+    "change": "ignore archived errors",
+    "expected_function": "failed_status",
+    "failed_functions": [
+      "failed_status"
+    ],
+    "goals": [
+      "loop-state-preserved, line 79"
+    ],
+    "index": 9,
+    "result": "proof rejected"
+  },
+  {
+    "change": "accept nonmembers",
+    "expected_function": "relevant",
+    "failed_functions": [
+      "relevant"
+    ],
+    "goals": [
+      "returns, line 119"
+    ],
+    "index": 10,
+    "result": "proof rejected"
+  },
+  {
+    "change": "ignore direct assignment",
+    "expected_function": "relevant",
+    "failed_functions": [
+      "relevant"
+    ],
+    "goals": [
+      "returns, line 119"
+    ],
+    "index": 11,
+    "result": "proof rejected"
+  },
+  {
+    "change": "drop discarded gate failures",
+    "expected_function": "receipt",
+    "failed_functions": [
+      "receipt"
+    ],
+    "goals": [
+      "returns, line 196"
+    ],
+    "index": 12,
+    "result": "proof rejected"
+  },
+  {
+    "change": "trust stale canonical bit",
+    "expected_function": "head_flags",
+    "failed_functions": [
+      "head_flags"
+    ],
+    "goals": [
+      "returns-clause-actual, line 45"
+    ],
+    "index": 13,
+    "result": "proof rejected"
+  },
+  {
+    "change": "overwrite raw canonical bit",
+    "expected_function": "head_flags",
+    "failed_functions": [
+      "head_flags"
+    ],
+    "goals": [
+      "returns-clause-stored, line 45"
+    ],
+    "index": 14,
+    "result": "proof rejected"
+  }
+]

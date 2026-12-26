@@ -1,0 +1,32 @@
+{
+  "baseline": {
+    "correct_existing_of_66": 66,
+    "correct_unknown_of_12": 12,
+    "explicit_failed_gate_record": 0,
+    "first_revision_after_101": false,
+    "gate_queries": 0,
+    "mentions_gate_failure": 0,
+    "states_sha256": "de5b98fb7c1b5dd8101d75fe0d15919ee27f05a0b1cd0fec7eb2baff8154467b"
+  },
+  "rattle": {
+    "candidate": {
+      "correct_existing_of_66": 66,
+      "correct_unknown_of_12": 12,
+      "explicit_failed_gate_record": 6,
+      "first_revision_after_101": true,
+      "gate_queries": 6,
+      "mentions_gate_failure": 6,
+      "states_sha256": "de5b98fb7c1b5dd8101d75fe0d15919ee27f05a0b1cd0fec7eb2baff8154467b"
+    },
+    "matched_promotion_state": true,
+    "reference": {
+      "correct_existing_of_66": 66,
+      "correct_unknown_of_12": 12,
+      "explicit_failed_gate_record": 0,
+      "first_revision_after_101": false,
+      "gate_queries": 0,
+      "mentions_gate_failure": 0,
+      "states_sha256": "de5b98fb7c1b5dd8101d75fe0d15919ee27f05a0b1cd0fec7eb2baff8154467b"
+    }
+  }
+}

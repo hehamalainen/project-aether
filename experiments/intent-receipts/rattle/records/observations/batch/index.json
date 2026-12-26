@@ -1,0 +1,19 @@
+[
+  {
+    "arm": "rattle",
+    "client": "reference",
+    "file": "rattle-reference.json.gz",
+    "status": "ok",
+    "sha256": "a5ab49b7f608cf77f2a094875dfc2b1b477f9ae7179cd82c745de046538fd6f1"
+  },
+  {
+    "arm": "rattle",
+    "client": "candidate",
+    "file": "rattle-candidate.json.gz",
+    "status": "ok",
+    "sha256": "ef3f45eaf38ba007d106dc84be2f9830b0a93b1d9d03eb4f654db854561436cd",
+    "original_sha256": "b0fee9207f25a244ab68b10aadb01a70af4accd86c3f549e2573e5197e61c7b8",
+    "snapshot_roots_replaced": 86,
+    "replacement_uri": "fixture://lab/"
+  }
+]

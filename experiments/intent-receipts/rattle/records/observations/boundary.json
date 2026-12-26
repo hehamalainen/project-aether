@@ -1,0 +1,112 @@
+{
+  "absent": {
+    "body": "",
+    "headers": {},
+    "path": "/v1/repos/repo_61d962a84825/proposals/prop_6850dafbe537/receipt",
+    "request": null,
+    "status": 500
+  },
+  "after": {
+    "counts": [
+      1,
+      1,
+      1
+    ],
+    "crdt": false,
+    "events": [],
+    "gate_failures": 0,
+    "gates": [],
+    "head": "head_c65392f86bd5",
+    "proposals": [
+      [
+        "prop_6850dafbe537",
+        "PROMOTED"
+      ]
+    ],
+    "sequence": 1,
+    "versions": [
+      {
+        "evidence": {
+          "_timings_ms": "{\"t_db_read_base_snapshot\":0.00020800000000000001,\"t_db_revalidate\":0.13037500000000002,\"t_db_checkout_trust\":0.017875000000000002,\"t_db_tx_start\":0.028334,\"t_trust_math\":0.007958000000000002,\"t_db_read_repo\":0.093667,\"t_db_insert_promotions_heads_cas\":0.791875,\"t_db_cas_update\":0.11733299999999999,\"t_db_exec_trust\":0.18620799999999998,\"t_db_insert_head\":0.371916,\"t_total_inner\":3.051041,\"t_db_update_proposals_trust\":0.103833,\"t_crdt_eval\":0.12341699999999999,\"t_fs_rename\":0.10170799999999999,\"t_db_insert_promotion\":0.263542,\"t_db_read_proposals\":0.181083,\"t_gates\":0.002208,\"t_db_commit\":0.051165999999999996,\"t_materialize\":0.48095800000000005,\"t_db_insert_snapshot_gates\":0.259667,\"t_db_read_pre_orch\":0.294291,\"t_trust_compute\":0.0012079999999999999,\"req_proposal_count\":1.0}",
+          "content_hash": "ee7e9a82c2598332d7f2d479b7c45c6748284391c0f85b0ed0e8d7e3f6bb725e",
+          "file_count": "1",
+          "total_bytes": "6"
+        },
+        "excluded": [],
+        "files": {
+          "first.txt": "first\n"
+        },
+        "hash": "ee7e9a82c2598332d7f2d479b7c45c6748284391c0f85b0ed0e8d7e3f6bb725e",
+        "head": "head_c65392f86bd5",
+        "included": [
+          "prop_6850dafbe537"
+        ],
+        "parent": 0,
+        "policy": 1,
+        "promotion": "prom_6b3d04c990b6",
+        "score": 0.605,
+        "sequence": 1,
+        "snapshot": "snap_3b913ccce151"
+      }
+    ]
+  },
+  "before": {
+    "counts": [
+      1,
+      1,
+      1
+    ],
+    "crdt": false,
+    "events": [],
+    "gate_failures": 0,
+    "gates": [],
+    "head": "head_c65392f86bd5",
+    "proposals": [
+      [
+        "prop_6850dafbe537",
+        "PROMOTED"
+      ]
+    ],
+    "sequence": 1,
+    "versions": [
+      {
+        "evidence": {
+          "_timings_ms": "{\"t_db_read_base_snapshot\":0.00020800000000000001,\"t_db_revalidate\":0.13037500000000002,\"t_db_checkout_trust\":0.017875000000000002,\"t_db_tx_start\":0.028334,\"t_trust_math\":0.007958000000000002,\"t_db_read_repo\":0.093667,\"t_db_insert_promotions_heads_cas\":0.791875,\"t_db_cas_update\":0.11733299999999999,\"t_db_exec_trust\":0.18620799999999998,\"t_db_insert_head\":0.371916,\"t_total_inner\":3.051041,\"t_db_update_proposals_trust\":0.103833,\"t_crdt_eval\":0.12341699999999999,\"t_fs_rename\":0.10170799999999999,\"t_db_insert_promotion\":0.263542,\"t_db_read_proposals\":0.181083,\"t_gates\":0.002208,\"t_db_commit\":0.051165999999999996,\"t_materialize\":0.48095800000000005,\"t_db_insert_snapshot_gates\":0.259667,\"t_db_read_pre_orch\":0.294291,\"t_trust_compute\":0.0012079999999999999,\"req_proposal_count\":1.0}",
+          "content_hash": "ee7e9a82c2598332d7f2d479b7c45c6748284391c0f85b0ed0e8d7e3f6bb725e",
+          "file_count": "1",
+          "total_bytes": "6"
+        },
+        "excluded": [],
+        "files": {
+          "first.txt": "first\n"
+        },
+        "hash": "ee7e9a82c2598332d7f2d479b7c45c6748284391c0f85b0ed0e8d7e3f6bb725e",
+        "head": "head_c65392f86bd5",
+        "included": [
+          "prop_6850dafbe537"
+        ],
+        "parent": 0,
+        "policy": 1,
+        "promotion": "prom_6b3d04c990b6",
+        "score": 0.605,
+        "sequence": 1,
+        "snapshot": "snap_3b913ccce151"
+      }
+    ]
+  },
+  "malformed": {
+    "body": "",
+    "headers": {},
+    "path": "/v1/repos/repo_61d962a84825/proposals/prop_6850dafbe537/receipt",
+    "request": null,
+    "status": 500
+  },
+  "restored": {
+    "body": "{\"repo_id\":\"repo_61d962a84825\",\"proposal_id\":\"prop_6850dafbe537\",\"proposal_status\":\"PROMOTED\",\"made_it_in\":true,\"outcome\":\"promoted\",\"incomplete_history\":false,\"revision\":{\"promotion_id\":\"prom_6b3d04c990b6\",\"head_id\":\"head_c65392f86bd5\",\"head_sequence\":1,\"is_current_head\":true},\"evidence_url\":\"/v1/repos/repo_61d962a84825/proposals/prop_6850dafbe537/receipt/evidence\"}",
+    "headers": {},
+    "path": "/v1/repos/repo_61d962a84825/proposals/prop_6850dafbe537/receipt",
+    "request": null,
+    "status": 200
+  },
+  "server": "6512cf593b2a228a6b4b60eaa1c0f17d895f330232711c6766e98b83f96b05b3"
+}

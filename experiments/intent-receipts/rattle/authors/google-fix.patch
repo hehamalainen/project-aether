@@ -1,0 +1,36 @@
+--- a/proofs/Invariants.antt
++++ b/proofs/Invariants.antt
+@@ -4,7 +4,7 @@
+ from Rattle.receipt_decision.crate.given use
+     earliest_revision-given, summarize_events-given, summarize_gates-given
+ from Rattle.receipt_decision.specs use
+-    earliest_go, earliest_revision, events_go, gates_go, summarize_events, summarize_gates
++    earliest_go, earliest_revision as spec_earliest_revision, events_go, gates_go, summarize_events as spec_summarize_events, summarize_gates as spec_summarize_gates
+ from Prim.Native.Nat use suc, zero
+ from RattleGenerated.Prelude use
+     Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+@@ -15,7 +15,7 @@
+ summarize_gates = record {
+   loop-g = λ now.
+     (gates_go (now.passed, now.reqpass, now.reqfail, now.reqerr) now.g-iterator
+-      ≡ summarize_gates now.gates.now)
++      ≡ spec_summarize_gates now.gates.now)
+     × (now.passed + length now.g-iterator ≤ length now.gates.now)
+     × (now.reqpass + length now.g-iterator ≤ length now.gates.now)
+     × (now.reqfail + length now.g-iterator ≤ length now.gates.now)
+@@ -25,13 +25,13 @@
+ abbrev pub earliest_revision {𝓁} : earliest_revision-given {𝓁, _}
+ earliest_revision = record {
+   loop-seq = λ now.
+-    earliest_go now.best now.seq-iterator ≡ earliest_revision now.seqs.now;
++    earliest_go now.best now.seq-iterator ≡ spec_earliest_revision now.seqs.now;
+ }
+ 
+ abbrev pub summarize_events {𝓁} : summarize_events-given {𝓁, _}
+ summarize_events = record {
+   loop-ev = λ now.
+     (events_go (now.cause, now.count, now.fallback) now.ev-iterator
+-      ≡ summarize_events now.events.now)
++      ≡ spec_summarize_events now.events.now)
+     × (now.count + length now.ev-iterator ≤ length now.events.now);
+ }

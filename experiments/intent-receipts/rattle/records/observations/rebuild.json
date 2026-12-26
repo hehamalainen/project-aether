@@ -1,0 +1,35 @@
+{
+  "axiom_file": false,
+  "bazel": "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c",
+  "command": [
+    "build",
+    "--@rules_rust//rust/toolchain/channel=nightly",
+    "--incompatible_strict_action_env",
+    "--sandbox_default_allow_network=false",
+    "--define",
+    "checked=off",
+    "--nokeep_going",
+    "--jobs=2",
+    "--color=no",
+    "--curses=no",
+    "--verbose_failures",
+    "//aether_receipt_trial:receipt"
+  ],
+  "compiler": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0",
+  "exit": 0,
+  "files": {
+    "BUILD.bazel": "4c790561910fd0e15e2637b0293112eb0b27f6221cf14e258fe810d323552bf8",
+    "proofs/Invariants.antt": "15e1869081289f5af4b91771954249516e67d72b177c311d3cf536cabd518947",
+    "proofs/Lib.antt": "7ddf1af17c4b60f56dd3f198e6ebd02a681b6fb2666a0525f17f6ce960a6e9cd",
+    "specs/Lib.antt": "6df98303d944e44590ad952e16290524f68404a5b6602b8f1764d5f2c5311ef7",
+    "src/main.rt": "aa50058c6f6bed115388e8d8e7f80d575577a874d024284f9d8085a98c87a230",
+    "src/wire.rt": "1770e1bac98debb89f7203e11d5bda3be0a4833a4c17aa11c9337c097bbe4511"
+  },
+  "log_sha256": "cd93d2fae05bf02402fc3c8f94e851f90c515522e7507c5cdd769bb96f55dd1b",
+  "outputs": {
+    "receipt": "e6e0b3044ece092037b3853654b2e213ed99e95d5fc990227bbb096854a9fcb4",
+    "receipt.theorem": "baf6a0e90fe3226480255e02bb0f9d0b0d57a5e922ef95b3c43180079041bd14",
+    "receipt.verdict": "e6e0b3044ece092037b3853654b2e213ed99e95d5fc990227bbb096854a9fcb4"
+  },
+  "seconds": 7.962
+}
