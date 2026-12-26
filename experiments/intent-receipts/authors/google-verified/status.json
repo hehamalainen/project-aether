@@ -1,0 +1,27 @@
+{
+  "arm": "google-verified",
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "cli_version": "1.6.4",
+  "end": 1798285221.360408,
+  "events_sha256": "aa54eacf6c6bde737d363ac8a0da831e8f28dd49cdd52227080297a04a765750",
+  "exit": 0,
+  "intent_sha256": "8e49934e9144b5bd86487561954bca9861c9cf62aafbdd910f6049bc92b2b7a0",
+  "plan_at": 1798284639.022157,
+  "plan_preserved": true,
+  "plan_sha256": "b1fedfb0e3434f515a39ad853f1f3798ecd75ea39b679b384523e3262d750600",
+  "prompt_sha256": "ae8423dfb433cabc2a432ed6542940ac18cf3e9e2b3748713e603d305b311ba6",
+  "requested_model": "gemini-4-neon-high",
+  "rust_unchanged_at_capture": true,
+  "session_hash": "e1d4b17efce889a05376a5ddfa3d3ccc101ef5870b1fd73a31f29cbfbee6d898",
+  "source_changes": 9,
+  "source_list_sha256": "3ed1987747f1a1d322e2477dd4f5681e48974d256ac479b82e6e9eaf25e8b6b8",
+  "start": 1798284341.097426,
+  "terminal": "SUCCESS",
+  "usage": {
+    "cache_read_tokens": 4408702,
+    "input_tokens": 274209,
+    "output_tokens": 131409,
+    "thinking_tokens": 74445,
+    "total_tokens": 405618
+  }
+}

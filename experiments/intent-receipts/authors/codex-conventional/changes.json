@@ -1,0 +1,5 @@
+{
+  "aether-rs/crates/models/src/entities.rs": "cc5ad63d3eee8be50a2ade96ce81ef005c6188dce3811087799522b2a832e65b",
+  "aether-rs/crates/server/src/db_postgres.rs": "4696d357b4eb8afce4176c2013cf11bbd315185faa4ee903f1a2ee939cd33c45",
+  "aether-rs/crates/server/src/main.rs": "7836d41aa564097d696fa343dc2a2d7d2e236896ece415931a8a64ec229ee928"
+}

@@ -1,0 +1,8 @@
+{
+  "aether-rs/crates/models/src/entities.rs": "c6e28f1bc7b917b319b76a06fca19f8ad474eadc561ed86e63c859c5525b183e",
+  "aether-rs/crates/server/src/db_postgres.rs": "69384af820a4d38196d6ef003941f860eb0f96311815954f5cad63224546b427",
+  "aether-rs/crates/server/src/main.rs": "59a0207352cb6201aed4c705a8213f17405c8ca09516b3cfa7d2d92917ea6867",
+  "aether-rs/crates/services/src/lib.rs": "de9f96a873a2975e68981f4a51a4e71778280d6ab29445355d921b73692e65f0",
+  "aether-rs/crates/services/src/promotion_receipt.rs": "0968e25b3e3d2c72879eeef7f451c1fbfe6c1c5a8cb580456f9f6d0b5de628ed",
+  "aether-rs/crates/services/src/promotion_receipt_verus.rs": "92ea9a6cdd0ac57a38d9c2d1ebeef98cd6a4dfd3734ffafbacb00f6e2dad88b2"
+}

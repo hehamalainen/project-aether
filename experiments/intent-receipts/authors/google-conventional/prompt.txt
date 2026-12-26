@@ -1,0 +1,58 @@
+You are independently implementing a real Aether feature. The entire human-approved product request follows.
+
+Let agents ask Aether for a short promotion receipt. Tell me whether my change made it in, which revision it reached, or why it didn’t. Keep the full evidence available and never change what gets promoted.
+
+The current directory is an isolated extract of the starting Aether Git revision. Inspect the project's Rust source. Choose the interpretation, user interface, architecture and actual integration yourself. The only task-specific input is the sentence above. No one has provided the design or a feature template. Work in this directory and finish the change. Document your interpretation first in a new file PLAN.md at the root before editing Rust. Preserve that original version. If you discover a problem later, record adjustments separately. Implement the working feature in the existing Rust project, write appropriate tests and give reproduction instructions. Only change PLAN.md, NOTES.md and files in aether-rs. Report limitations and failures truthfully. Do not paper over missing behavior or alter existing checks to pass. Prefer short targeted file reads.
+
+Development method for this run: conventional AI-assisted software engineering. Plan the feature in PLAN.md, implement it and supply executable tests. Explain how your checks exercise the requested behavior and what remains untested. Prepare a change another developer can review. Leave formal verification to a separate experiment.
+
+Use your built-in workspace file reader, search and editing tools only. Shell permissions are unavailable in this headless editor. Never call run_command or a terminal. The host will compile and run checks separately. Read and write files in the current directory using editor tools. The following file list comes from the starting Git tree.
+
+AGENTS.md
+aether-rs/Cargo.lock
+aether-rs/Cargo.toml
+aether-rs/crates/cli/Cargo.toml
+aether-rs/crates/cli/src/main.rs
+aether-rs/crates/crdt/Cargo.toml
+aether-rs/crates/crdt/src/causality.rs
+aether-rs/crates/crdt/src/document_store.rs
+aether-rs/crates/crdt/src/head_crdt.rs
+aether-rs/crates/crdt/src/lib.rs
+aether-rs/crates/crdt/src/rga.rs
+aether-rs/crates/crdt/src/structured_doc.rs
+aether-rs/crates/crdt/src/symbol_adapters.rs
+aether-rs/crates/crdt/src/wasm_parser.rs
+aether-rs/crates/crdt/tests/head_crdt_properties.rs
+aether-rs/crates/crdt/tests/head_crdt_simulation.rs
+aether-rs/crates/crdt/tests/rga_proptest.proptest-regressions
+aether-rs/crates/crdt/tests/rga_proptest.rs
+aether-rs/crates/crdt/tests/rga_vacuum_tests.rs
+aether-rs/crates/crdt/tests/test_differential_parity.rs
+aether-rs/crates/crdt/tests/vacuum_test.rs
+aether-rs/crates/models/Cargo.toml
+aether-rs/crates/models/src/entities.rs
+aether-rs/crates/models/src/lib.rs
+aether-rs/crates/server/Cargo.toml
+aether-rs/crates/server/migrations/20260503000000_init.sql
+aether-rs/crates/server/migrations/20260509000000_hot_path_indexes.sql
+aether-rs/crates/server/migrations/20260517000000_crdt_enabled.sql
+aether-rs/crates/server/migrations/20260525000000_aether_head_frontiers.sql
+aether-rs/crates/server/migrations_pg/20260503000000_init.sql
+aether-rs/crates/server/migrations_pg/20260509000000_hot_path_indexes.sql
+aether-rs/crates/server/migrations_pg/20260517000000_crdt_enabled.sql
+aether-rs/crates/server/migrations_pg/20260525000000_aether_head_frontiers.sql
+aether-rs/crates/server/src/crdt_promotion.rs
+aether-rs/crates/server/src/db_postgres.rs
+aether-rs/crates/server/src/main.rs
+aether-rs/crates/server/tests/test_admission_valve.rs
+aether-rs/crates/server/tests/test_pg_concurrency.rs
+aether-rs/crates/server/tests/test_semantic_merge.rs
+aether-rs/crates/services/Cargo.toml
+aether-rs/crates/services/src/gate_runner.rs
+aether-rs/crates/services/src/lib.rs
+aether-rs/crates/services/src/promotion_engine.rs
+aether-rs/crates/services/src/promotion_orchestrator.rs
+aether-rs/crates/services/src/trust_service.rs
+pyproject.toml
+
+Keep all work local and private. Use only this workspace plus authorized compiler tools and installed dependencies. Do not use the network, cloud-synced folders, other projects, another agent, other model sessions, git operations or any existing database. Do not publish, request secrets or ask the user questions. Do not leave a server running. Finish with a brief description of what you did, how to check the result, and any uncertainty.

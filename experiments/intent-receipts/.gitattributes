@@ -1,0 +1,4 @@
+# Preserve literal unified diffs, captured text and digests for cross-platform replay.
+* -text
+*.patch whitespace=-blank-at-eol
+authors/*/first-plan.md whitespace=-blank-at-eof

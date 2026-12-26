@@ -1,0 +1,334 @@
+diff --git a/aether-rs/crates/models/src/entities.rs b/aether-rs/crates/models/src/entities.rs
+index 234b912f4f99731556cc537461188688ffc4b27c..7c69987c70d87374b4221c7265ac503af5d720a8 100644
+--- a/aether-rs/crates/models/src/entities.rs
++++ b/aether-rs/crates/models/src/entities.rs
+@@ -343,6 +343,20 @@ pub struct PromotionResponse {
+     pub message: String,
+ }
+ 
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct PromotionReceipt {
++    pub proposal_id: String,
++    pub repo_id: String,
++    pub outcome: String,
++    pub revision: Option<String>,
++    pub head_sequence: Option<i64>,
++    pub promotion_id: Option<String>,
++    pub reason: String,
++    /// Promotion IDs are compact evidence references. Full evidence remains
++    /// available from the existing promotion records.
++    pub evidence: Vec<String>,
++}
++
+ #[derive(Debug, Clone, Serialize, Deserialize)]
+ pub struct ProposalListResponse {
+     pub proposals: Vec<Proposal>,
+diff --git a/aether-rs/crates/server/src/db_postgres.rs b/aether-rs/crates/server/src/db_postgres.rs
+index a50273580834b02485eaadf6fd06144c0d412170..4c03d2ebb2f2da2524c20529cec5ccec49d56cb2 100644
+--- a/aether-rs/crates/server/src/db_postgres.rs
++++ b/aether-rs/crates/server/src/db_postgres.rs
+@@ -14,7 +14,7 @@ use axum::{
+     Json, Router,
+ };
+ use models::entities::{
+-    HeadResponse, PromotionListResponse, PromotionRequest, PromotionResponse, ProposalCreate,
++    HeadResponse, PromotionListResponse, PromotionReceipt, PromotionRequest, PromotionResponse, ProposalCreate,
+     ProposalListResponse, ProposalResponse, ProposalStatus, Repository,
+ };
+ use serde::{Deserialize, Serialize};
+@@ -262,6 +262,10 @@ pub fn create_app(state: Arc<PgAppState>) -> Router {
+             "/v1/repos/:id/proposals",
+             get(list_proposals).post(submit_proposal),
+         )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt",
++            get(get_promotion_receipt),
++        )
+         .route("/v1/repos/:id/head", get(get_head))
+         .route("/v1/repos/:id/frontier", get(get_frontier))
+         .route(
+@@ -2125,6 +2129,71 @@ async fn list_promotions(
+     Ok(Json(PromotionListResponse { promotions, total }))
+ }
+ 
++#[derive(Debug, sqlx::FromRow)]
++struct ReceiptPromotionRow {
++    id: String,
++    to_head_id: String,
++    to_head_sequence: i64,
++    included_proposals: String,
++}
++
++async fn get_promotion_receipt(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    State(state): State<Arc<PgAppState>>,
++) -> Result<Json<PromotionReceipt>, axum::http::StatusCode> {
++    let status: (models::entities::ProposalStatus,) = sqlx::query_as(
++        "SELECT status FROM aether_proposals WHERE id = $1 AND repo_id = $2",
++    )
++    .bind(&proposal_id)
++    .bind(&repo_id)
++    .fetch_optional(&state.pool)
++    .await
++    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
++    .ok_or(axum::http::StatusCode::NOT_FOUND)?;
++
++    let promotions = sqlx::query_as::<_, ReceiptPromotionRow>(
++        "SELECT id, to_head_id, to_head_sequence, included_proposals
++         FROM aether_promotions WHERE repo_id = $1 ORDER BY created_at DESC",
++    )
++    .bind(&repo_id)
++    .fetch_all(&state.pool)
++    .await
++    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
++    let match_row = promotions.iter().find(|row| {
++        serde_json::from_str::<Vec<String>>(&row.included_proposals)
++            .map(|ids| ids.iter().any(|id| id == &proposal_id))
++            .unwrap_or(false)
++    });
++    let pending = matches!(
++        &status.0,
++        models::entities::ProposalStatus::Ingested
++            | models::entities::ProposalStatus::Pending
++            | models::entities::ProposalStatus::Evaluating
++    );
++    let outcome = services::promotion_receipt::decide(match_row.is_some(), pending);
++    let (outcome, revision, sequence, promotion_id, reason) = match outcome {
++        services::promotion_receipt::ReceiptOutcome::Promoted => {
++            let row = match_row.expect("promoted outcome requires an inclusion match");
++            ("promoted", Some(row.to_head_id.clone()), Some(row.to_head_sequence), Some(row.id.clone()),
++             "Proposal is included in a canonical promotion.".to_string())
++        }
++        services::promotion_receipt::ReceiptOutcome::Pending =>
++            ("pending", None, None, None, "Proposal has not reached a promotion yet.".to_string()),
++        services::promotion_receipt::ReceiptOutcome::NotPromoted =>
++            ("not_promoted", None, None, None, format!("Proposal status is {:?} and it is not included in a promotion.", status.0)),
++    };
++    Ok(Json(PromotionReceipt {
++        proposal_id,
++        repo_id,
++        outcome: outcome.to_string(),
++        revision,
++        head_sequence: sequence,
++        promotion_id: promotion_id.clone(),
++        reason,
++        evidence: promotion_id.into_iter().collect(),
++    }))
++}
++
+ async fn commit_promotion(
+     Path(id): Path<String>,
+     State(state): State<Arc<PgAppState>>,
+diff --git a/aether-rs/crates/server/src/main.rs b/aether-rs/crates/server/src/main.rs
+index 169f7ff9b424784313dab6034810497fa5fa8e83..ab28fef58ab818f9d984d61f2bcb7672985fb93b 100644
+--- a/aether-rs/crates/server/src/main.rs
++++ b/aether-rs/crates/server/src/main.rs
+@@ -16,7 +16,7 @@ use axum::{
+ };
+ #[cfg(feature = "db-sqlite")]
+ use models::entities::{
+-    HeadResponse, PromotionListResponse, PromotionRequest, PromotionResponse, ProposalCreate,
++    HeadResponse, PromotionListResponse, PromotionReceipt, PromotionRequest, PromotionResponse, ProposalCreate,
+     ProposalListResponse, ProposalResponse, ProposalStatus, Repository,
+ };
+ #[cfg(feature = "db-sqlite")]
+@@ -113,6 +113,10 @@ async fn main() -> anyhow::Result<()> {
+             "/v1/repos/:id/proposals",
+             get(list_proposals).post(submit_proposal),
+         )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt",
++            get(get_promotion_receipt),
++        )
+         .route("/v1/repos/:id/head", get(get_head))
+         .route(
+             "/v1/repos/:id/promotions",
+@@ -1105,6 +1109,72 @@ async fn list_promotions(
+     Ok(Json(PromotionListResponse { promotions, total }))
+ }
+ 
++#[cfg(feature = "db-sqlite")]
++#[derive(Debug, sqlx::FromRow)]
++struct ReceiptPromotionRow {
++    id: String,
++    to_head_id: String,
++    to_head_sequence: i64,
++    included_proposals: String,
++}
++
++#[cfg(feature = "db-sqlite")]
++async fn get_promotion_receipt(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    State(state): State<Arc<AppState>>,
++) -> Result<Json<PromotionReceipt>, axum::http::StatusCode> {
++    let status: (ProposalStatus,) = sqlx::query_as(
++        "SELECT status FROM aether_proposals WHERE id = ? AND repo_id = ?",
++    )
++    .bind(&proposal_id)
++    .bind(&repo_id)
++    .fetch_optional(&state.pool)
++    .await
++    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?
++    .ok_or(axum::http::StatusCode::NOT_FOUND)?;
++
++    let promotions = sqlx::query_as::<_, ReceiptPromotionRow>(
++        "SELECT id, to_head_id, to_head_sequence, included_proposals
++         FROM aether_promotions WHERE repo_id = ? ORDER BY created_at DESC",
++    )
++    .bind(&repo_id)
++    .fetch_all(&state.pool)
++    .await
++    .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
++
++    let match_row = promotions.iter().find(|row| {
++        serde_json::from_str::<Vec<String>>(&row.included_proposals)
++            .map(|ids| ids.iter().any(|id| id == &proposal_id))
++            .unwrap_or(false)
++    });
++    let pending = matches!(
++        &status.0,
++        ProposalStatus::Ingested | ProposalStatus::Pending | ProposalStatus::Evaluating
++    );
++    let outcome = services::promotion_receipt::decide(match_row.is_some(), pending);
++    let (outcome, revision, sequence, promotion_id, reason) = match outcome {
++        services::promotion_receipt::ReceiptOutcome::Promoted => {
++            let row = match_row.expect("promoted outcome requires an inclusion match");
++            ("promoted", Some(row.to_head_id.clone()), Some(row.to_head_sequence), Some(row.id.clone()),
++             "Proposal is included in a canonical promotion.".to_string())
++        }
++        services::promotion_receipt::ReceiptOutcome::Pending =>
++            ("pending", None, None, None, "Proposal has not reached a promotion yet.".to_string()),
++        services::promotion_receipt::ReceiptOutcome::NotPromoted =>
++            ("not_promoted", None, None, None, format!("Proposal status is {:?} and it is not included in a promotion.", status.0)),
++    };
++    Ok(Json(PromotionReceipt {
++        proposal_id,
++        repo_id,
++        outcome: outcome.to_string(),
++        revision,
++        head_sequence: sequence,
++        promotion_id: promotion_id.clone(),
++        reason,
++        evidence: promotion_id.into_iter().collect(),
++    }))
++}
++
+ #[cfg(feature = "db-sqlite")]
+ fn generate_id(prefix: &str) -> String {
+     format!(
+@@ -1481,4 +1551,3 @@ mod security_tests {
+         ));
+     }
+ }
+-
+diff --git a/aether-rs/crates/services/src/lib.rs b/aether-rs/crates/services/src/lib.rs
+index e225777c70d987c578a7356b25653a444b66b045..4250930ac767ef00f48b85cf5864b60e057e8483 100644
+--- a/aether-rs/crates/services/src/lib.rs
++++ b/aether-rs/crates/services/src/lib.rs
+@@ -1,6 +1,7 @@
+ pub mod gate_runner;
+ pub mod promotion_engine;
+ pub mod promotion_orchestrator;
++pub mod promotion_receipt;
+ pub mod trust_service;
+ 
+ // Backend-specific type aliases.
+diff --git a/aether-rs/crates/services/src/promotion_receipt.rs b/aether-rs/crates/services/src/promotion_receipt.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..14bb78b0482fc5ae4127f3822c55f9b8d6628d7b
+--- /dev/null
++++ b/aether-rs/crates/services/src/promotion_receipt.rs
+@@ -0,0 +1,43 @@
++//! Pure promotion-receipt decision logic shared by the database handlers.
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ReceiptOutcome {
++    Promoted,
++    Pending,
++    NotPromoted,
++}
++
++/// Classify a proposal without consulting or mutating storage.
++///
++/// `included_in_promotion` is computed by the caller from the authoritative
++/// promotion rows. Keeping this function pure makes the receipt unable to
++/// affect promotion selection or canonical-head state.
++pub fn decide(included_in_promotion: bool, is_pending_status: bool) -> ReceiptOutcome {
++    if included_in_promotion {
++        ReceiptOutcome::Promoted
++    } else if is_pending_status {
++        ReceiptOutcome::Pending
++    } else {
++        ReceiptOutcome::NotPromoted
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::{decide, ReceiptOutcome};
++
++    #[test]
++    fn inclusion_wins_over_pending_status() {
++        assert_eq!(decide(true, true), ReceiptOutcome::Promoted);
++    }
++
++    #[test]
++    fn pending_without_inclusion_is_pending() {
++        assert_eq!(decide(false, true), ReceiptOutcome::Pending);
++    }
++
++    #[test]
++    fn terminal_without_inclusion_is_not_promoted() {
++        assert_eq!(decide(false, false), ReceiptOutcome::NotPromoted);
++    }
++}
+diff --git a/aether-rs/crates/services/src/promotion_receipt_verus.rs b/aether-rs/crates/services/src/promotion_receipt_verus.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..07914984f6404d2fb1278083d91859ce22c24a28
+--- /dev/null
++++ b/aether-rs/crates/services/src/promotion_receipt_verus.rs
+@@ -0,0 +1,44 @@
++use vstd::prelude::*;
++
++fn main() {}
++
++verus! {
++    #[derive(PartialEq, Eq)]
++    pub enum ReceiptOutcome {
++        Promoted,
++        Pending,
++        NotPromoted,
++    }
++
++    // This is the verifier-facing form of the production function in
++    // promotion_receipt.rs. Its branch structure is intentionally identical.
++    pub open spec fn decide(included_in_promotion: bool, is_pending_status: bool) -> ReceiptOutcome {
++        if included_in_promotion {
++            ReceiptOutcome::Promoted
++        } else if is_pending_status {
++            ReceiptOutcome::Pending
++        } else {
++            ReceiptOutcome::NotPromoted
++        }
++    }
++
++    proof fn promoted_implies_inclusion(included: bool, pending: bool)
++        ensures decide(included, pending) == ReceiptOutcome::Promoted ==> included
++    {
++        if included {
++        } else {
++            assert(decide(included, pending) != ReceiptOutcome::Promoted);
++        }
++    }
++
++    proof fn pending_implies_no_inclusion_and_pending(included: bool, pending: bool)
++        ensures decide(included, pending) == ReceiptOutcome::Pending ==> !included && pending
++    {
++        if included {
++            assert(decide(included, pending) == ReceiptOutcome::Promoted);
++        } else if pending {
++        } else {
++            assert(decide(included, pending) == ReceiptOutcome::NotPromoted);
++        }
++    }
++}

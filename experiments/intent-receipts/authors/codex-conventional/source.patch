@@ -1,0 +1,371 @@
+diff --git a/aether-rs/crates/models/src/entities.rs b/aether-rs/crates/models/src/entities.rs
+index 234b912f4f99731556cc537461188688ffc4b27c..581549b13874cd69536b0709ac8e7e2396378711 100644
+--- a/aether-rs/crates/models/src/entities.rs
++++ b/aether-rs/crates/models/src/entities.rs
+@@ -172,6 +172,27 @@ pub struct Promotion {
+     pub created_at: DateTime<Utc>,
+ }
+ 
++/// A read-only, agent-friendly summary of a proposal's promotion outcome.
++/// `promotion` and `gate_results` retain the original audit records so the
++/// short answer never replaces the underlying evidence.
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct PromotionReceipt {
++    pub proposal_id: String,
++    pub repo_id: String,
++    pub status: ProposalStatus,
++    pub promoted: bool,
++    pub reason: Option<String>,
++    pub revision: Option<ReceiptRevision>,
++    pub promotion: Option<Promotion>,
++    pub gate_results: Vec<GateResult>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct ReceiptRevision {
++    pub head_id: String,
++    pub sequence: i64,
++}
++
+ #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+ pub struct OperationGraphNode {
+     pub id: String,
+diff --git a/aether-rs/crates/server/src/db_postgres.rs b/aether-rs/crates/server/src/db_postgres.rs
+index a50273580834b02485eaadf6fd06144c0d412170..299cde699f9703f1dafe7ed5d06fe49e8df0c22c 100644
+--- a/aether-rs/crates/server/src/db_postgres.rs
++++ b/aether-rs/crates/server/src/db_postgres.rs
+@@ -14,8 +14,9 @@ use axum::{
+     Json, Router,
+ };
+ use models::entities::{
+-    HeadResponse, PromotionListResponse, PromotionRequest, PromotionResponse, ProposalCreate,
+-    ProposalListResponse, ProposalResponse, ProposalStatus, Repository,
++    GateResult, HeadResponse, Promotion, PromotionListResponse, PromotionReceipt,
++    PromotionRequest, PromotionResponse, ProposalCreate, ProposalListResponse, ProposalResponse,
++    ProposalStatus, ReceiptRevision, Repository,
+ };
+ use serde::{Deserialize, Serialize};
+ use sqlx::{Acquire, PgPool};
+@@ -262,6 +263,10 @@ pub fn create_app(state: Arc<PgAppState>) -> Router {
+             "/v1/repos/:id/proposals",
+             get(list_proposals).post(submit_proposal),
+         )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt",
++            get(get_promotion_receipt),
++        )
+         .route("/v1/repos/:id/head", get(get_head))
+         .route("/v1/repos/:id/frontier", get(get_frontier))
+         .route(
+@@ -984,6 +989,116 @@ async fn list_proposals(
+     Ok(Json(ProposalListResponse { proposals, total }))
+ }
+ 
++fn promotion_contains_proposal(promotion: &Promotion, proposal_id: &str, included: bool) -> bool {
++    let raw = if included {
++        &promotion.included_proposals
++    } else {
++        &promotion.excluded_proposals
++    };
++    serde_json::from_str::<Vec<String>>(raw)
++        .map(|ids| ids.iter().any(|id| id == proposal_id))
++        .unwrap_or(false)
++}
++
++fn pending_receipt_reason(status: &ProposalStatus) -> String {
++    match status {
++        ProposalStatus::Pending => "proposal is pending promotion evaluation".to_string(),
++        ProposalStatus::Ingested => "proposal was accepted but has not entered evaluation".to_string(),
++        ProposalStatus::Evaluating => "proposal is currently being evaluated".to_string(),
++        ProposalStatus::Rejected => "proposal was rejected and did not reach a canonical revision".to_string(),
++        ProposalStatus::Quarantined => "proposal is quarantined and did not reach a canonical revision".to_string(),
++        ProposalStatus::Superseded => "proposal was superseded and did not reach a canonical revision".to_string(),
++        ProposalStatus::Promoted => "proposal is marked promoted, but its containing promotion record was not found".to_string(),
++    }
++}
++
++async fn get_promotion_receipt(
++    Path((id, proposal_id)): Path<(String, String)>,
++    State(state): State<Arc<PgAppState>>,
++) -> Result<Json<PromotionReceipt>, axum::http::StatusCode> {
++    let proposal = sqlx::query_as::<_, models::entities::Proposal>(
++        "SELECT * FROM aether_proposals WHERE repo_id = $1 AND id = $2",
++    )
++    .bind(&id)
++    .bind(&proposal_id)
++    .fetch_optional(&state.pool)
++    .await
++    .map_err(|e| {
++        tracing::error!("Failed to fetch proposal receipt subject: {}", e);
++        axum::http::StatusCode::INTERNAL_SERVER_ERROR
++    })?
++    .ok_or(axum::http::StatusCode::NOT_FOUND)?;
++
++    let promotions = sqlx::query_as::<_, Promotion>(
++        "SELECT * FROM aether_promotions WHERE repo_id = $1 ORDER BY created_at DESC",
++    )
++    .bind(&id)
++    .fetch_all(&state.pool)
++    .await
++    .map_err(|e| {
++        tracing::error!("Failed to fetch promotion receipt history: {}", e);
++        axum::http::StatusCode::INTERNAL_SERVER_ERROR
++    })?;
++
++    let containing = promotions.iter().find(|promotion| {
++        promotion_contains_proposal(promotion, &proposal_id, true)
++            || promotion_contains_proposal(promotion, &proposal_id, false)
++    });
++    let included = containing
++        .filter(|promotion| promotion_contains_proposal(promotion, &proposal_id, true));
++
++    let (promotion, revision, reason) = if let Some(promotion) = included {
++        (
++            Some(promotion.clone()),
++            Some(ReceiptRevision {
++                head_id: promotion.to_head_id.clone(),
++                sequence: promotion.to_head_sequence,
++            }),
++            None,
++        )
++    } else if let Some(promotion) = containing {
++        (
++            Some(promotion.clone()),
++            None,
++            Some(
++                promotion
++                    .decision_rationale
++                    .clone()
++                    .unwrap_or_else(|| "proposal was excluded from this promotion".to_string()),
++            ),
++        )
++    } else {
++        (None, None, Some(pending_receipt_reason(&proposal.status)))
++    };
++
++    let gate_results = if let Some(promotion) = &promotion {
++        sqlx::query_as::<_, GateResult>(
++            "SELECT g.* FROM aether_gate_results g JOIN aether_heads h ON h.snapshot_id = g.snapshot_id WHERE h.id = $1 AND (g.proposal_id = $2 OR g.proposal_id IS NULL)",
++        )
++        .bind(&promotion.to_head_id)
++        .bind(&proposal_id)
++        .fetch_all(&state.pool)
++        .await
++        .map_err(|e| {
++            tracing::error!("Failed to fetch receipt gate evidence: {}", e);
++            axum::http::StatusCode::INTERNAL_SERVER_ERROR
++        })?
++    } else {
++        Vec::new()
++    };
++
++    Ok(Json(PromotionReceipt {
++        proposal_id,
++        repo_id: id,
++        status: proposal.status,
++        promoted: included.is_some(),
++        reason,
++        revision,
++        promotion,
++        gate_results,
++    }))
++}
++
+ async fn get_head(
+     Path(id): Path<String>,
+     State(state): State<Arc<PgAppState>>,
+diff --git a/aether-rs/crates/server/src/main.rs b/aether-rs/crates/server/src/main.rs
+index 169f7ff9b424784313dab6034810497fa5fa8e83..20bb3b90488f2083bae4114cc52025e3dff2e5eb 100644
+--- a/aether-rs/crates/server/src/main.rs
++++ b/aether-rs/crates/server/src/main.rs
+@@ -16,8 +16,9 @@ use axum::{
+ };
+ #[cfg(feature = "db-sqlite")]
+ use models::entities::{
+-    HeadResponse, PromotionListResponse, PromotionRequest, PromotionResponse, ProposalCreate,
+-    ProposalListResponse, ProposalResponse, ProposalStatus, Repository,
++    GateResult, HeadResponse, Promotion, PromotionListResponse, PromotionReceipt,
++    PromotionRequest, PromotionResponse, ProposalCreate, ProposalListResponse, ProposalResponse,
++    ProposalStatus, ReceiptRevision, Repository,
+ };
+ #[cfg(feature = "db-sqlite")]
+ use serde::{Deserialize, Serialize};
+@@ -113,6 +114,10 @@ async fn main() -> anyhow::Result<()> {
+             "/v1/repos/:id/proposals",
+             get(list_proposals).post(submit_proposal),
+         )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt",
++            get(get_promotion_receipt),
++        )
+         .route("/v1/repos/:id/head", get(get_head))
+         .route(
+             "/v1/repos/:id/promotions",
+@@ -555,6 +560,126 @@ async fn list_proposals(
+     Ok(Json(ProposalListResponse { proposals, total }))
+ }
+ 
++#[cfg(feature = "db-sqlite")]
++fn promotion_contains_proposal(promotion: &Promotion, proposal_id: &str, included: bool) -> bool {
++    let raw = if included {
++        &promotion.included_proposals
++    } else {
++        &promotion.excluded_proposals
++    };
++    serde_json::from_str::<Vec<String>>(raw)
++        .map(|ids| ids.iter().any(|id| id == proposal_id))
++        .unwrap_or(false)
++}
++
++#[cfg(feature = "db-sqlite")]
++fn pending_receipt_reason(status: &ProposalStatus) -> String {
++    match status {
++        ProposalStatus::Pending => "proposal is pending promotion evaluation".to_string(),
++        ProposalStatus::Ingested => "proposal was accepted but has not entered evaluation".to_string(),
++        ProposalStatus::Evaluating => "proposal is currently being evaluated".to_string(),
++        ProposalStatus::Rejected => "proposal was rejected and did not reach a canonical revision".to_string(),
++        ProposalStatus::Quarantined => "proposal is quarantined and did not reach a canonical revision".to_string(),
++        ProposalStatus::Superseded => "proposal was superseded and did not reach a canonical revision".to_string(),
++        ProposalStatus::Promoted => "proposal is marked promoted, but its containing promotion record was not found".to_string(),
++    }
++}
++
++#[cfg(feature = "db-sqlite")]
++async fn get_promotion_receipt(
++    Path((id, proposal_id)): Path<(String, String)>,
++    State(state): State<Arc<AppState>>,
++) -> Result<Json<PromotionReceipt>, axum::http::StatusCode> {
++    let proposal = sqlx::query_as::<_, models::entities::Proposal>(
++        "SELECT * FROM aether_proposals WHERE repo_id = ? AND id = ?",
++    )
++    .bind(&id)
++    .bind(&proposal_id)
++    .fetch_optional(&state.pool)
++    .await
++    .map_err(|e| {
++        tracing::error!("Failed to fetch proposal receipt subject: {}", e);
++        axum::http::StatusCode::INTERNAL_SERVER_ERROR
++    })?
++    .ok_or(axum::http::StatusCode::NOT_FOUND)?;
++
++    // Promotion history is authoritative for the revision reached. We scan
++    // the stored JSON lists rather than adding a parallel status/index that
++    // could disagree with the promotion record.
++    let promotions = sqlx::query_as::<_, Promotion>(
++        "SELECT * FROM aether_promotions WHERE repo_id = ? ORDER BY created_at DESC",
++    )
++    .bind(&id)
++    .fetch_all(&state.pool)
++    .await
++    .map_err(|e| {
++        tracing::error!("Failed to fetch promotion receipt history: {}", e);
++        axum::http::StatusCode::INTERNAL_SERVER_ERROR
++    })?;
++
++    let containing = promotions.iter().find(|promotion| {
++        promotion_contains_proposal(promotion, &proposal_id, true)
++            || promotion_contains_proposal(promotion, &proposal_id, false)
++    });
++    let included = containing
++        .filter(|promotion| promotion_contains_proposal(promotion, &proposal_id, true));
++
++    let (promotion, revision, reason) = if let Some(promotion) = included {
++        (
++            Some(promotion.clone()),
++            Some(ReceiptRevision {
++                head_id: promotion.to_head_id.clone(),
++                sequence: promotion.to_head_sequence,
++            }),
++            None,
++        )
++    } else if let Some(promotion) = containing {
++        (
++            Some(promotion.clone()),
++            None,
++            Some(
++                promotion
++                    .decision_rationale
++                    .clone()
++                    .unwrap_or_else(|| "proposal was excluded from this promotion".to_string()),
++            ),
++        )
++    } else {
++        (None, None, Some(pending_receipt_reason(&proposal.status)))
++    };
++
++    let gate_results = if let Some(promotion) = &promotion {
++        // The destination head identifies the snapshot containing the gate
++        // rows. This preserves the existing gate evidence without duplicating
++        // it in the receipt response.
++        let _ = promotion;
++        sqlx::query_as::<_, GateResult>(
++            "SELECT g.* FROM aether_gate_results g JOIN aether_heads h ON h.snapshot_id = g.snapshot_id WHERE h.id = ? AND (g.proposal_id = ? OR g.proposal_id IS NULL)",
++        )
++        .bind(&promotion.to_head_id)
++        .bind(&proposal_id)
++        .fetch_all(&state.pool)
++        .await
++        .map_err(|e| {
++            tracing::error!("Failed to fetch receipt gate evidence: {}", e);
++            axum::http::StatusCode::INTERNAL_SERVER_ERROR
++        })?
++    } else {
++        Vec::new()
++    };
++
++    Ok(Json(PromotionReceipt {
++        proposal_id,
++        repo_id: id,
++        status: proposal.status,
++        promoted: included.is_some(),
++        reason,
++        revision,
++        promotion,
++        gate_results,
++    }))
++}
++
+ #[cfg(feature = "db-sqlite")]
+ async fn get_head(
+     Path(id): Path<String>,
+@@ -1480,5 +1605,39 @@ mod security_tests {
+             Some("secret-123")
+         ));
+     }
+-}
+ 
++    #[test]
++    fn test_receipt_membership_uses_stored_proposal_lists() {
++        let promotion = Promotion {
++            id: "prom-1".to_string(),
++            repo_id: "repo-1".to_string(),
++            from_head_id: None,
++            from_head_sequence: 0,
++            to_head_id: "head-1".to_string(),
++            to_head_sequence: 4,
++            included_proposals: r#"["prop-in"]"#.to_string(),
++            excluded_proposals: r#"["prop-out"]"#.to_string(),
++            evidence: r#"{"gate":"pass"}"#.to_string(),
++            policy_score: 1.0,
++            confidence_score: 0.9,
++            final_score: 0.9,
++            decision_rationale: Some("failed required gate".to_string()),
++            triggered_by: "auto".to_string(),
++            created_at: chrono::Utc::now(),
++        };
++
++        assert!(promotion_contains_proposal(&promotion, "prop-in", true));
++        assert!(!promotion_contains_proposal(&promotion, "prop-in", false));
++        assert!(promotion_contains_proposal(&promotion, "prop-out", false));
++        assert!(!promotion_contains_proposal(&promotion, "prop-missing", true));
++    }
++
++    #[test]
++    fn test_receipt_pending_reason_is_explicit() {
++        assert_eq!(
++            pending_receipt_reason(&ProposalStatus::Pending),
++            "proposal is pending promotion evaluation"
++        );
++        assert!(pending_receipt_reason(&ProposalStatus::Rejected).contains("rejected"));
++    }
++}

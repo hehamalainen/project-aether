@@ -1,0 +1,26 @@
+{
+  "arm": "codex-conventional",
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "cli_version": "codex-cli 0.144.5",
+  "end": 1798284708.932744,
+  "events_sha256": "45bbc470fd683a7d9d631cf5f27074375b3c6abb0ceeb54a2c8dd1f84d733257",
+  "exit": 0,
+  "intent_sha256": "8e49934e9144b5bd86487561954bca9861c9cf62aafbdd910f6049bc92b2b7a0",
+  "plan_at": 1798284380.6495092,
+  "plan_preserved": true,
+  "plan_sha256": "e7923ee8a20ab07702f0c0b39b0a7407b96ffea16b554a488efe2cc7e93bf719",
+  "prompt_sha256": "078d06c091b39ee89b563163803383f45e2e15fbf9aa4fc47bbd804379ed7d61",
+  "requested_model": "CLI default",
+  "rust_unchanged_at_capture": true,
+  "session_hash": "86bcf92ab6982987f59d0ca69128701bd80d24a14013083ed28bb6311313c055",
+  "source_changes": 3,
+  "source_list_sha256": "3ed1987747f1a1d322e2477dd4f5681e48974d256ac479b82e6e9eaf25e8b6b8",
+  "start": 1798284340.8216588,
+  "terminal": "turn.completed",
+  "usage": {
+    "cached_input_tokens": 2046204,
+    "input_tokens": 2124373,
+    "output_tokens": 11298,
+    "reasoning_output_tokens": 2463
+  }
+}

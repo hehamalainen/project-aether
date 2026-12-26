@@ -1,0 +1,4116 @@
+diff --git a/aether-rs/crates/cli/src/main.rs b/aether-rs/crates/cli/src/main.rs
+index d815635836ca05d9fbf0bfe5594cd2cf5a5ba0b5..ed031f0b7761fa21797d8468be4eeee8ecd0db3c 100644
+--- a/aether-rs/crates/cli/src/main.rs
++++ b/aether-rs/crates/cli/src/main.rs
+@@ -74,6 +74,19 @@ enum Commands {
+         #[arg(short, long)]
+         proposal_id: String,
+     },
++    /// Get a short promotion receipt for a proposal (and optionally full evidence)
++    Receipt {
++        #[arg(short, long)]
++        repo: String,
++        #[arg(short, long)]
++        proposal_id: String,
++        /// Include full persisted promotion evidence
++        #[arg(long, default_value_t = false)]
++        evidence: bool,
++        /// Print raw JSON response
++        #[arg(long, default_value_t = false)]
++        json: bool,
++    },
+     /// Run continuous high-agent flow simulation + SLO checks
+     SwarmHarness {
+         #[arg(short, long, default_value = "10")]
+@@ -97,6 +110,112 @@ fn parse_affected_paths_from_diff(diff_content: &str) -> Vec<String> {
+     paths
+ }
+ 
++/// Construct the promotion receipt endpoint URL.
++fn build_receipt_url(
++    base_url: &str,
++    repo: &str,
++    proposal_id: &str,
++    include_evidence: bool,
++) -> String {
++    let trimmed = base_url.trim_end_matches('/');
++    if include_evidence {
++        format!(
++            "{}/repos/{}/proposals/{}/receipt?include_evidence=true",
++            trimmed, repo, proposal_id
++        )
++    } else {
++        format!(
++            "{}/repos/{}/proposals/{}/receipt",
++            trimmed, repo, proposal_id
++        )
++    }
++}
++
++/// Format a promotion receipt JSON payload into a concise terminal summary.
++fn format_receipt_text(receipt: &serde_json::Value, show_evidence: bool) -> String {
++    let mut out = String::new();
++    let proposal_id = receipt["proposal_id"].as_str().unwrap_or("unknown");
++    let status = receipt["proposal_status"].as_str().unwrap_or("UNKNOWN");
++    let made_it_in = receipt["made_it_in"].as_bool().unwrap_or(false);
++    let outcome = receipt["outcome"].as_str().unwrap_or("unknown");
++    let summary = receipt["summary"].as_str().unwrap_or("");
++
++    out.push_str(&format!("Proposal: {} ({})\n", proposal_id, status));
++    out.push_str(&format!(
++        "Made it in: {} ({})\n",
++        if made_it_in { "yes" } else { "no" },
++        outcome
++    ));
++    if !summary.is_empty() {
++        out.push_str(&format!("Summary: {}\n", summary));
++    }
++
++    if let Some(rev) = receipt.get("revision").and_then(|v| v.as_object()) {
++        let seq = rev
++            .get("head_sequence")
++            .and_then(|v| v.as_i64())
++            .unwrap_or(0);
++        let head_id = rev.get("head_id").and_then(|v| v.as_str()).unwrap_or("");
++        let prom_id = rev
++            .get("promotion_id")
++            .and_then(|v| v.as_str())
++            .unwrap_or("");
++        let is_current = rev
++            .get("is_current_head")
++            .and_then(|v| v.as_bool())
++            .unwrap_or(false);
++        out.push_str(&format!(
++            "Revision: seq {} | head={} | promotion={} | current_head={}\n",
++            seq, head_id, prom_id, is_current
++        ));
++        if let Some(snap_id) = rev.get("snapshot_id").and_then(|v| v.as_str()) {
++            out.push_str(&format!("Snapshot: {}\n", snap_id));
++        }
++    }
++
++    if let Some(reason) = receipt.get("reason").and_then(|v| v.as_object()) {
++        let code = reason.get("code").and_then(|v| v.as_str()).unwrap_or("");
++        let r_summary = reason
++            .get("summary")
++            .and_then(|v| v.as_str())
++            .unwrap_or("");
++        out.push_str(&format!("Reason: {} - {}\n", code, r_summary));
++        if let Some(winner) = reason.get("superseded_by").and_then(|v| v.as_str()) {
++            out.push_str(&format!("Superseded by: {}\n", winner));
++        }
++        if let Some(gates) = reason.get("failed_gates").and_then(|v| v.as_array()) {
++            let names: Vec<&str> = gates.iter().filter_map(|g| g.as_str()).collect();
++            if !names.is_empty() {
++                out.push_str(&format!("Failed gates: {}\n", names.join(", ")));
++            }
++        }
++    }
++
++    if let Some(url) = receipt.get("evidence_url").and_then(|v| v.as_str()) {
++        let counts = &receipt["evidence_counts"];
++        out.push_str(&format!(
++            "Evidence: {} (promotions={}, gates={}, events={}, conflicts={})\n",
++            url,
++            counts["promotions"].as_u64().unwrap_or(0),
++            counts["gate_results"].as_u64().unwrap_or(0),
++            counts["metric_events"].as_u64().unwrap_or(0),
++            counts["conflict_sets"].as_u64().unwrap_or(0),
++        ));
++    }
++
++    if let Some(pretty) = show_evidence
++        .then(|| receipt.get("evidence"))
++        .flatten()
++        .and_then(|ev| serde_json::to_string_pretty(ev).ok())
++    {
++        out.push_str("\nFull evidence:\n");
++        out.push_str(&pretty);
++        out.push('\n');
++    }
++
++    out
++}
++
+ #[tokio::main]
+ async fn main() -> Result<()> {
+     let cli = Cli::parse();
+@@ -204,6 +323,33 @@ async fn main() -> Result<()> {
+                 proposal_id, repo
+             );
+         }
++        Commands::Receipt {
++            repo,
++            proposal_id,
++            evidence,
++            json,
++        } => {
++            let url = build_receipt_url(&base_url, repo, proposal_id, *evidence);
++            let mut req = client.get(&url);
++            if let Ok(token) = std::env::var("AETHER_API_TOKEN") {
++                let trimmed = token.trim();
++                if !trimmed.is_empty() {
++                    req = req.header("x-aether-token", trimmed);
++                }
++            }
++            let res = req.send().await?;
++            let status = res.status();
++            let body = res.text().await?;
++            if !status.is_success() {
++                anyhow::bail!("Receipt request failed ({}): {}", status, body);
++            }
++            let value: serde_json::Value = serde_json::from_str(&body)?;
++            if *json {
++                println!("{}", serde_json::to_string_pretty(&value)?);
++            } else {
++                print!("{}", format_receipt_text(&value, *evidence));
++            }
++        }
+         Commands::SwarmHarness { agents } => {
+             println!("Starting Swarm Harness with {} concurrent agents", agents);
+             println!("(This will simulate massive parallel pushes to stress-test the CRDT engine)");
+@@ -212,3 +358,80 @@ async fn main() -> Result<()> {
+ 
+     Ok(())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn test_build_receipt_url() {
++        assert_eq!(
++            build_receipt_url("http://localhost:8100/v1", "repo_1", "prop_1", false),
++            "http://localhost:8100/v1/repos/repo_1/proposals/prop_1/receipt"
++        );
++        assert_eq!(
++            build_receipt_url("http://localhost:8100/v1/", "repo_1", "prop_1", true),
++            "http://localhost:8100/v1/repos/repo_1/proposals/prop_1/receipt?include_evidence=true"
++        );
++    }
++
++    #[test]
++    fn test_format_receipt_text_promoted_and_not_promoted() {
++        let promoted = json!({
++            "repo_id": "repo_1",
++            "proposal_id": "prop_1",
++            "proposal_status": "PROMOTED",
++            "made_it_in": true,
++            "outcome": "promoted",
++            "summary": "Promoted in prom_1 at revision seq 4 (head head_4).",
++            "revision": {
++                "promotion_id": "prom_1",
++                "head_id": "head_4",
++                "head_sequence": 4,
++                "snapshot_id": "snap_4",
++                "is_current_head": true
++            },
++            "evidence_url": "/v1/repos/repo_1/proposals/prop_1/receipt?include_evidence=true",
++            "evidence_counts": {
++                "promotions": 1,
++                "gate_results": 2,
++                "metric_events": 1,
++                "conflict_sets": 0
++            }
++        });
++        let rendered = format_receipt_text(&promoted, false);
++        assert!(rendered.contains("Made it in: yes (promoted)"));
++        assert!(rendered.contains("Revision: seq 4 | head=head_4 | promotion=prom_1 | current_head=true"));
++        assert!(rendered.contains("Snapshot: snap_4"));
++        assert!(!rendered.contains("Full evidence:"));
++
++        let rejected = json!({
++            "repo_id": "repo_1",
++            "proposal_id": "prop_2",
++            "proposal_status": "REJECTED",
++            "made_it_in": false,
++            "outcome": "not_promoted",
++            "summary": "Not promoted (REJECTED): failed gate 'lint' (exit code 1).",
++            "reason": {
++                "code": "gate_failed",
++                "summary": "failed gate 'lint' (exit code 1).",
++                "failed_gates": ["lint"]
++            },
++            "evidence_url": "/v1/repos/repo_1/proposals/prop_2/receipt?include_evidence=true",
++            "evidence_counts": {
++                "promotions": 0,
++                "gate_results": 1,
++                "metric_events": 1,
++                "conflict_sets": 0
++            },
++            "evidence": {
++                "gate_results": [{ "gate_name": "lint", "status": "FAIL" }]
++            }
++        });
++        let rendered_ev = format_receipt_text(&rejected, true);
++        assert!(rendered_ev.contains("Made it in: no (not_promoted)"));
++        assert!(rendered_ev.contains("Reason: gate_failed - failed gate 'lint' (exit code 1)."));
++        assert!(rendered_ev.contains("Failed gates: lint"));
++        assert!(rendered_ev.contains("Full evidence:"));
++    }
++}
+diff --git a/aether-rs/crates/models/src/lib.rs b/aether-rs/crates/models/src/lib.rs
+index 0b8f0b5a5abc53df85c3410f1ce0832686ed5d40..7d517b6557504cd39bbfa06250c6cebf7d9cdf12 100644
+--- a/aether-rs/crates/models/src/lib.rs
++++ b/aether-rs/crates/models/src/lib.rs
+@@ -1 +1,2 @@
+ pub mod entities;
++pub mod receipt;
+diff --git a/aether-rs/crates/models/src/receipt.rs b/aether-rs/crates/models/src/receipt.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..041ae5e230b88fb935d06cff2ecfec66aa2bc311
+--- /dev/null
++++ b/aether-rs/crates/models/src/receipt.rs
+@@ -0,0 +1,116 @@
++use crate::entities::{
++    AetherHead, ConflictSet, GateResult, OperationGraphNode, Promotion, Proposal, ProposalStatus,
++    Snapshot,
++};
++use chrono::{DateTime, Utc};
++use serde::{Deserialize, Serialize};
++use sqlx::FromRow;
++
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum ReceiptOutcome {
++    Promoted,
++    InProgress,
++    NotPromoted,
++}
++
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
++#[serde(rename_all = "snake_case")]
++pub enum ReceiptReasonCode {
++    AwaitingPromotion,
++    GateFailed,
++    ApplyFailed,
++    SupersededByConflict,
++    SupersededByNewerProposal,
++    Quarantined,
++    Rejected,
++    ExcludedFromPromotion,
++    MissingPromotionRecord,
++}
++
++#[derive(Debug, Clone, Default, Serialize, Deserialize)]
++pub struct ReceiptQuery {
++    #[serde(default)]
++    pub include_evidence: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct ReachedRevision {
++    pub promotion_id: String,
++    pub head_id: String,
++    pub head_sequence: i64,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub snapshot_id: Option<String>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub content_hash: Option<String>,
++    pub promoted_at: DateTime<Utc>,
++    pub is_current_head: bool,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
++pub struct NonPromotionReason {
++    pub code: ReceiptReasonCode,
++    pub summary: String,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub superseded_by: Option<String>,
++    #[serde(default, skip_serializing_if = "Vec::is_empty")]
++    pub failed_gates: Vec<String>,
++}
++
++#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
++pub struct EvidenceCounts {
++    pub promotions: usize,
++    pub gate_results: usize,
++    pub metric_events: usize,
++    pub conflict_sets: usize,
++    pub operation_nodes: usize,
++    pub has_head: bool,
++    pub has_snapshot: bool,
++}
++
++/// Raw metric event row for receipt evidence.
++///
++/// Uses `String` for `event_type` because existing server write paths persist
++/// uppercase strings such as `"STATUS_REJECTED"` / `"STATUS_SUPERSEDED"`, while
++/// `SystemMetricEventType` uses snake_case SQLx serialization.
++#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, FromRow)]
++pub struct ReceiptMetricEvent {
++    pub id: String,
++    pub repo_id: Option<String>,
++    pub proposal_id: Option<String>,
++    pub event_type: String,
++    pub event_reason: Option<String>,
++    pub path: Option<String>,
++    pub created_at: DateTime<Utc>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct PromotionReceiptEvidence {
++    pub proposal: Proposal,
++    pub landing_promotion: Option<Promotion>,
++    pub related_promotions: Vec<Promotion>,
++    pub head: Option<AetherHead>,
++    pub snapshot: Option<Snapshot>,
++    pub operation_nodes: Vec<OperationGraphNode>,
++    pub gate_results: Vec<GateResult>,
++    pub metric_events: Vec<ReceiptMetricEvent>,
++    pub conflict_sets: Vec<ConflictSet>,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++pub struct PromotionReceipt {
++    pub repo_id: String,
++    pub proposal_id: String,
++    pub proposal_status: ProposalStatus,
++    pub made_it_in: bool,
++    pub outcome: ReceiptOutcome,
++    pub summary: String,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub revision: Option<ReachedRevision>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub reason: Option<NonPromotionReason>,
++    pub evidence_url: String,
++    pub evidence_counts: EvidenceCounts,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub evidence: Option<PromotionReceiptEvidence>,
++}
+diff --git a/aether-rs/crates/server/src/db_postgres.rs b/aether-rs/crates/server/src/db_postgres.rs
+index a50273580834b02485eaadf6fd06144c0d412170..a45dc81cc5ce3c203b9143dc92a851c667ed6686 100644
+--- a/aether-rs/crates/server/src/db_postgres.rs
++++ b/aether-rs/crates/server/src/db_postgres.rs
+@@ -262,6 +262,14 @@ pub fn create_app(state: Arc<PgAppState>) -> Router {
+             "/v1/repos/:id/proposals",
+             get(list_proposals).post(submit_proposal),
+         )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt",
++            get(get_proposal_receipt),
++        )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt/evidence",
++            get(get_proposal_receipt_evidence),
++        )
+         .route("/v1/repos/:id/head", get(get_head))
+         .route("/v1/repos/:id/frontier", get(get_frontier))
+         .route(
+@@ -984,6 +992,47 @@ async fn list_proposals(
+     Ok(Json(ProposalListResponse { proposals, total }))
+ }
+ 
++async fn get_proposal_receipt(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    Query(query): Query<models::receipt::ReceiptQuery>,
++    State(state): State<Arc<PgAppState>>,
++) -> Result<Json<models::receipt::PromotionReceipt>, axum::http::StatusCode> {
++    let service = services::receipt_service::ReceiptService::new(state.pool.clone());
++    let receipt = service
++        .get_receipt(&repo_id, &proposal_id, query.include_evidence)
++        .await
++        .map_err(|e| {
++            tracing::error!(
++                "Failed to build promotion receipt (PG) for repo={} proposal={}: {}",
++                repo_id,
++                proposal_id,
++                e
++            );
++            axum::http::StatusCode::INTERNAL_SERVER_ERROR
++        })?;
++    receipt.map(Json).ok_or(axum::http::StatusCode::NOT_FOUND)
++}
++
++async fn get_proposal_receipt_evidence(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    State(state): State<Arc<PgAppState>>,
++) -> Result<Json<models::receipt::PromotionReceiptEvidence>, axum::http::StatusCode> {
++    let service = services::receipt_service::ReceiptService::new(state.pool.clone());
++    let evidence = service
++        .get_evidence(&repo_id, &proposal_id)
++        .await
++        .map_err(|e| {
++            tracing::error!(
++                "Failed to fetch promotion receipt evidence (PG) for repo={} proposal={}: {}",
++                repo_id,
++                proposal_id,
++                e
++            );
++            axum::http::StatusCode::INTERNAL_SERVER_ERROR
++        })?;
++    evidence.map(Json).ok_or(axum::http::StatusCode::NOT_FOUND)
++}
++
+ async fn get_head(
+     Path(id): Path<String>,
+     State(state): State<Arc<PgAppState>>,
+diff --git a/aether-rs/crates/server/src/main.rs b/aether-rs/crates/server/src/main.rs
+index 169f7ff9b424784313dab6034810497fa5fa8e83..70367800d6b686dac0ace7436168ca351f89cd0a 100644
+--- a/aether-rs/crates/server/src/main.rs
++++ b/aether-rs/crates/server/src/main.rs
+@@ -10,7 +10,7 @@ use anyhow::Context;
+ use axum::Json;
+ #[cfg(feature = "db-sqlite")]
+ use axum::{
+-    extract::{Path, State},
++    extract::{Path, Query, State},
+     routing::{get, post},
+     Json, Router,
+ };
+@@ -103,24 +103,7 @@ async fn main() -> anyhow::Result<()> {
+     });
+ 
+     // 4. Register strictly-typed Axum routes
+-    let app = Router::new()
+-        // Step 1: Health & root API parity
+-        .route("/", get(root_handler))
+-        .route("/v1/health", get(health_check))
+-        .route("/v1/repos", get(list_repos).post(create_repo))
+-        .route("/v1/repos/:id", get(get_repo))
+-        .route(
+-            "/v1/repos/:id/proposals",
+-            get(list_proposals).post(submit_proposal),
+-        )
+-        .route("/v1/repos/:id/head", get(get_head))
+-        .route(
+-            "/v1/repos/:id/promotions",
+-            get(list_promotions).post(request_promotion),
+-        )
+-        .route("/v1/repos/:id/commit_promotion", post(commit_promotion))
+-        .layer(axum::middleware::from_fn(api_token_auth_middleware))
+-        .with_state(state);
++    let app = create_sqlite_app(state);
+ 
+     let host = resolve_server_host_from_env()?;
+     let port: u16 = std::env::var("PORT")
+@@ -1374,6 +1357,79 @@ async fn commit_promotion(
+     }))
+ }
+ 
++#[cfg(feature = "db-sqlite")]
++fn create_sqlite_app(state: Arc<AppState>) -> Router {
++    Router::new()
++        // Step 1: Health & root API parity
++        .route("/", get(root_handler))
++        .route("/v1/health", get(health_check))
++        .route("/v1/repos", get(list_repos).post(create_repo))
++        .route("/v1/repos/:id", get(get_repo))
++        .route(
++            "/v1/repos/:id/proposals",
++            get(list_proposals).post(submit_proposal),
++        )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt",
++            get(get_proposal_receipt),
++        )
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt/evidence",
++            get(get_proposal_receipt_evidence),
++        )
++        .route("/v1/repos/:id/head", get(get_head))
++        .route(
++            "/v1/repos/:id/promotions",
++            get(list_promotions).post(request_promotion),
++        )
++        .route("/v1/repos/:id/commit_promotion", post(commit_promotion))
++        .layer(axum::middleware::from_fn(api_token_auth_middleware))
++        .with_state(state)
++}
++
++#[cfg(feature = "db-sqlite")]
++async fn get_proposal_receipt(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    Query(query): Query<models::receipt::ReceiptQuery>,
++    State(state): State<Arc<AppState>>,
++) -> Result<Json<models::receipt::PromotionReceipt>, axum::http::StatusCode> {
++    let service = services::receipt_service::ReceiptService::new(state.pool.clone());
++    let receipt = service
++        .get_receipt(&repo_id, &proposal_id, query.include_evidence)
++        .await
++        .map_err(|e| {
++            tracing::error!(
++                "Failed to build promotion receipt for repo={} proposal={}: {}",
++                repo_id,
++                proposal_id,
++                e
++            );
++            axum::http::StatusCode::INTERNAL_SERVER_ERROR
++        })?;
++    receipt.map(Json).ok_or(axum::http::StatusCode::NOT_FOUND)
++}
++
++#[cfg(feature = "db-sqlite")]
++async fn get_proposal_receipt_evidence(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    State(state): State<Arc<AppState>>,
++) -> Result<Json<models::receipt::PromotionReceiptEvidence>, axum::http::StatusCode> {
++    let service = services::receipt_service::ReceiptService::new(state.pool.clone());
++    let evidence = service
++        .get_evidence(&repo_id, &proposal_id)
++        .await
++        .map_err(|e| {
++            tracing::error!(
++                "Failed to fetch promotion receipt evidence for repo={} proposal={}: {}",
++                repo_id,
++                proposal_id,
++                e
++            );
++            axum::http::StatusCode::INTERNAL_SERVER_ERROR
++        })?;
++    evidence.map(Json).ok_or(axum::http::StatusCode::NOT_FOUND)
++}
++
+ #[cfg(test)]
+ mod security_tests {
+     use super::*;
+@@ -1482,3 +1538,322 @@ mod security_tests {
+     }
+ }
+ 
++#[cfg(all(test, feature = "db-sqlite"))]
++mod receipt_http_tests {
++    use super::*;
++    use models::receipt::{
++        PromotionReceipt, PromotionReceiptEvidence, ReceiptOutcome, ReceiptReasonCode,
++    };
++
++    fn with_optional_auth(req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
++        if let Ok(token) = std::env::var("AETHER_API_TOKEN") {
++            let trimmed = token.trim().to_string();
++            if !trimmed.is_empty() {
++                return req.header("x-aether-token", trimmed);
++            }
++        }
++        req
++    }
++
++    #[tokio::test]
++    async fn test_receipt_http_endpoints_end_to_end_and_non_interference() {
++        let db_path = std::env::temp_dir().join(format!(
++            "aether_server_receipt_http_{}.db",
++            uuid::Uuid::new_v4().simple()
++        ));
++        let db_url = format!("sqlite://{}", db_path.display());
++        let conn_options = SqliteConnectOptions::from_str(&db_url)
++            .unwrap()
++            .create_if_missing(true)
++            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
++            .foreign_keys(true);
++
++        let pool = sqlx::sqlite::SqlitePoolOptions::new()
++            .max_connections(5)
++            .connect_with(conn_options)
++            .await
++            .unwrap();
++        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
++
++        let trust_service = Arc::new(services::trust_service::TrustService::new(pool.clone()));
++        let state = Arc::new(AppState {
++            pool: pool.clone(),
++            trust_service,
++        });
++        let app = create_sqlite_app(state);
++
++        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
++        let addr = listener.local_addr().unwrap();
++        let server_handle = tokio::spawn(async move {
++            let _ = axum::serve(listener, app).await;
++        });
++
++        let base = format!("http://{}", addr);
++        let client = reqwest::Client::new();
++
++        // 1. Create repository
++        let repo_res = with_optional_auth(client.post(format!("{}/v1/repos", base)))
++            .json(&serde_json::json!({
++                "name": "receipt_http_repo",
++                "description": "HTTP receipt integration test"
++            }))
++            .send()
++            .await
++            .unwrap();
++        assert_eq!(repo_res.status(), reqwest::StatusCode::OK);
++        let repo: Repository = repo_res.json().await.unwrap();
++
++        // 2. Submit two competing proposals
++        let submit = |agent: &str, content: &str| {
++            let client = client.clone();
++            let url = format!("{}/v1/repos/{}/proposals", base, repo.id);
++            let agent = agent.to_string();
++            let content = content.to_string();
++            async move {
++                let res = with_optional_auth(client.post(url))
++                    .json(&serde_json::json!({
++                        "agent_id": agent,
++                        "confidence_score": 0.9,
++                        "change_type": "full_file",
++                        "change_content": content,
++                        "affected_paths": ["src/app.py"]
++                    }))
++                    .send()
++                    .await
++                    .unwrap();
++                assert_eq!(res.status(), reqwest::StatusCode::OK);
++                res.json::<ProposalResponse>().await.unwrap()
++            }
++        };
++
++        let prop_a = submit("agent_a", "x = 1\n").await;
++        let prop_b = submit("agent_b", "x = 2\n").await;
++
++        // 3. Before promotion: short receipt reports in_progress / awaiting_promotion
++        let pre_res = with_optional_auth(client.get(format!(
++            "{}/v1/repos/{}/proposals/{}/receipt",
++            base, repo.id, prop_a.proposal_id
++        )))
++        .send()
++        .await
++        .unwrap();
++        assert_eq!(pre_res.status(), reqwest::StatusCode::OK);
++        let pre_receipt: PromotionReceipt = pre_res.json().await.unwrap();
++        assert!(!pre_receipt.made_it_in);
++        assert_eq!(pre_receipt.outcome, ReceiptOutcome::InProgress);
++        assert!(pre_receipt.revision.is_none());
++        assert_eq!(
++            pre_receipt.reason.as_ref().unwrap().code,
++            ReceiptReasonCode::AwaitingPromotion
++        );
++        assert!(pre_receipt.evidence.is_none());
++
++        // 4. Commit promotion promoting prop_a and superseding prop_b via conflict resolution
++        let now = chrono::Utc::now();
++        let snap_id = "snap_http_1";
++        let cs_id = "cs_http_1";
++        let cs_prop_ids = serde_json::to_string(&vec![&prop_a.proposal_id, &prop_b.proposal_id])
++            .unwrap();
++        sqlx::query(
++            "INSERT INTO aether_snapshots (id, repo_id, head_sequence, included_proposals, content_hash, created_at, file_count, total_bytes) \
++             VALUES (?, ?, 1, ?, 'hash_http_1', ?, 1, 6)",
++        )
++        .bind(snap_id)
++        .bind(&repo.id)
++        .bind(serde_json::to_string(&vec![&prop_a.proposal_id]).unwrap())
++        .bind(now)
++        .execute(&pool)
++        .await
++        .unwrap();
++
++        sqlx::query(
++            "INSERT INTO aether_conflict_sets (id, repo_id, path, region_type, proposal_ids, resolved, created_at) \
++             VALUES (?, ?, 'src/app.py', 'text_range', ?, 0, ?)",
++        )
++        .bind(cs_id)
++        .bind(&repo.id)
++        .bind(&cs_prop_ids)
++        .bind(now)
++        .execute(&pool)
++        .await
++        .unwrap();
++
++        let commit_res = with_optional_auth(
++            client.post(format!("{}/v1/repos/{}/commit_promotion", base, repo.id)),
++        )
++        .json(&serde_json::json!({
++            "promotion_id": "prom_http_1",
++            "snapshot_id": snap_id,
++            "included_proposals": [prop_a.proposal_id],
++            "excluded_proposals": [prop_b.proposal_id],
++            "evidence": { "unit_tests": "PASS" },
++            "policy_score": 1.0,
++            "final_score": 0.92,
++            "confidence_score": 0.9,
++            "triggered_by": "test_runner",
++            "operation_node": {
++                "id": "op_http_1",
++                "parent_node_id": null,
++                "operation_type": "promotion",
++                "node_hash": "nh_1",
++                "payload_sha256": "ps_1",
++                "parent_ref": "root",
++                "replay_from_hash": "h0",
++                "replay_to_hash": "hash_http_1",
++                "replay_gate_vector": "PASS"
++            },
++            "conflict_resolutions": [{
++                "conflict_set_id": cs_id,
++                "active_choice_id": prop_a.proposal_id,
++                "losing_proposal_ids": [prop_b.proposal_id]
++            }]
++        }))
++        .send()
++        .await
++        .unwrap();
++        assert_eq!(commit_res.status(), reqwest::StatusCode::OK);
++        let commit_body: PromotionResponse = commit_res.json().await.unwrap();
++        assert!(commit_body.success);
++
++        // Record baseline head before receipt queries (for non-interference check)
++        let head_before: HeadResponse =
++            with_optional_auth(client.get(format!("{}/v1/repos/{}/head", base, repo.id)))
++                .send()
++                .await
++                .unwrap()
++                .json()
++                .await
++                .unwrap();
++
++        // 5. Short receipt for winning proposal prop_a
++        let win_short: PromotionReceipt = with_optional_auth(client.get(format!(
++            "{}/v1/repos/{}/proposals/{}/receipt",
++            base, repo.id, prop_a.proposal_id
++        )))
++        .send()
++        .await
++        .unwrap()
++        .json()
++        .await
++        .unwrap();
++        assert!(win_short.made_it_in);
++        assert_eq!(win_short.outcome, ReceiptOutcome::Promoted);
++        assert!(win_short.reason.is_none());
++        assert!(win_short.evidence.is_none());
++        let rev = win_short.revision.as_ref().unwrap();
++        assert_eq!(rev.promotion_id, "prom_http_1");
++        assert_eq!(rev.head_id, commit_body.new_head_id);
++        assert_eq!(rev.head_sequence, 1);
++        assert_eq!(rev.snapshot_id.as_deref(), Some(snap_id));
++        assert_eq!(rev.content_hash.as_deref(), Some("hash_http_1"));
++        assert!(rev.is_current_head);
++        assert_eq!(win_short.evidence_counts.operation_nodes, 1);
++
++        // 6. Full receipt (?include_evidence=true) has identical decision + inline evidence
++        let win_full: PromotionReceipt = with_optional_auth(client.get(format!(
++            "{}/v1/repos/{}/proposals/{}/receipt?include_evidence=true",
++            base, repo.id, prop_a.proposal_id
++        )))
++        .send()
++        .await
++        .unwrap()
++        .json()
++        .await
++        .unwrap();
++        assert_eq!(win_short.made_it_in, win_full.made_it_in);
++        assert_eq!(win_short.outcome, win_full.outcome);
++        assert_eq!(win_short.revision, win_full.revision);
++        assert_eq!(win_short.reason, win_full.reason);
++        let full_ev = win_full.evidence.as_ref().unwrap();
++        assert_eq!(full_ev.landing_promotion.as_ref().unwrap().id, "prom_http_1");
++        assert_eq!(full_ev.operation_nodes.len(), 1);
++
++        // 7. Dedicated /receipt/evidence endpoint
++        let ev_res = with_optional_auth(client.get(format!(
++            "{}/v1/repos/{}/proposals/{}/receipt/evidence",
++            base, repo.id, prop_a.proposal_id
++        )))
++        .send()
++        .await
++        .unwrap();
++        assert_eq!(ev_res.status(), reqwest::StatusCode::OK);
++        let ev_direct: PromotionReceiptEvidence = ev_res.json().await.unwrap();
++        assert_eq!(ev_direct.landing_promotion.as_ref().unwrap().id, "prom_http_1");
++        assert_eq!(ev_direct.operation_nodes.len(), 1);
++
++        // 8. Short and full receipts for superseded proposal prop_b
++        let lose_short: PromotionReceipt = with_optional_auth(client.get(format!(
++            "{}/v1/repos/{}/proposals/{}/receipt",
++            base, repo.id, prop_b.proposal_id
++        )))
++        .send()
++        .await
++        .unwrap()
++        .json()
++        .await
++        .unwrap();
++        assert!(!lose_short.made_it_in);
++        assert_eq!(lose_short.outcome, ReceiptOutcome::NotPromoted);
++        assert!(lose_short.revision.is_none());
++        assert!(lose_short.evidence.is_none());
++        let lose_reason = lose_short.reason.as_ref().unwrap();
++        assert_eq!(lose_reason.code, ReceiptReasonCode::SupersededByConflict);
++        assert_eq!(
++            lose_reason.superseded_by.as_deref(),
++            Some(prop_a.proposal_id.as_str())
++        );
++
++        let lose_full: PromotionReceipt = with_optional_auth(client.get(format!(
++            "{}/v1/repos/{}/proposals/{}/receipt?include_evidence=true",
++            base, repo.id, prop_b.proposal_id
++        )))
++        .send()
++        .await
++        .unwrap()
++        .json()
++        .await
++        .unwrap();
++        let lose_ev = lose_full.evidence.as_ref().unwrap();
++        assert_eq!(lose_ev.conflict_sets.len(), 1);
++        assert_eq!(lose_ev.metric_events.len(), 1);
++        assert_eq!(lose_ev.metric_events[0].event_type, "STATUS_SUPERSEDED");
++
++        // 9. Missing proposal -> 404 on both endpoints
++        let miss_receipt = with_optional_auth(client.get(format!(
++            "{}/v1/repos/{}/proposals/prop_missing/receipt",
++            base, repo.id
++        )))
++        .send()
++        .await
++        .unwrap();
++        assert_eq!(miss_receipt.status(), reqwest::StatusCode::NOT_FOUND);
++
++        let miss_ev = with_optional_auth(client.get(format!(
++            "{}/v1/repos/{}/proposals/prop_missing/receipt/evidence",
++            base, repo.id
++        )))
++        .send()
++        .await
++        .unwrap();
++        assert_eq!(miss_ev.status(), reqwest::StatusCode::NOT_FOUND);
++
++        // 10. Non-interference: canonical head and promotions unchanged after receipt reads
++        let head_after: HeadResponse =
++            with_optional_auth(client.get(format!("{}/v1/repos/{}/head", base, repo.id)))
++                .send()
++                .await
++                .unwrap()
++                .json()
++                .await
++                .unwrap();
++        assert_eq!(head_before.head_id, head_after.head_id);
++        assert_eq!(head_before.sequence, head_after.sequence);
++        assert_eq!(head_before.snapshot_id, head_after.snapshot_id);
++        assert_eq!(head_before.last_promotion_id, head_after.last_promotion_id);
++
++        server_handle.abort();
++        drop(pool);
++        let _ = std::fs::remove_file(&db_path);
++    }
++}
++
+diff --git a/aether-rs/crates/services/src/lib.rs b/aether-rs/crates/services/src/lib.rs
+index e225777c70d987c578a7356b25653a444b66b045..79100abf3b317e72ee293e3b2f73a66028ef55a6 100644
+--- a/aether-rs/crates/services/src/lib.rs
++++ b/aether-rs/crates/services/src/lib.rs
+@@ -1,6 +1,8 @@
+ pub mod gate_runner;
+ pub mod promotion_engine;
+ pub mod promotion_orchestrator;
++pub mod receipt_core;
++pub mod receipt_service;
+ pub mod trust_service;
+ 
+ // Backend-specific type aliases.
+diff --git a/aether-rs/crates/services/src/receipt_core.rs b/aether-rs/crates/services/src/receipt_core.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7789830a22f12345f80a5f1cf8bfe8576ad3881c
+--- /dev/null
++++ b/aether-rs/crates/services/src/receipt_core.rs
+@@ -0,0 +1,806 @@
++//! Pure, zero-I/O Promotion Receipt decision kernel.
++//!
++//! This module executes at runtime inside `ReceiptService`. Its executable
++//! functions are kept in verbatim parity with the Verus-verified kernel in
++//! `crates/services/verus/receipt_verify.rs` (checked automatically by
++//! `tests::test_verus_kernel_body_parity`).
++//!
++//! Explicit `match` expressions (rather than `matches!()` or `Option::is_some()`)
++//! are intentionally preserved here so the executable function bodies match the
++//! Verus-verified source verbatim without macro or std-spec divergence.
++#![allow(
++    clippy::assign_op_pattern,
++    clippy::match_like_matches_macro,
++    clippy::redundant_pattern_matching,
++    clippy::single_match
++)]
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum KernelProposalStatus {
++    Ingested,
++    Pending,
++    Evaluating,
++    Promoted,
++    Rejected,
++    Quarantined,
++    Superseded,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum KernelGateStatus {
++    Pending,
++    Running,
++    Pass,
++    Fail,
++    Skip,
++    Error,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum KernelEventReasonKind {
++    None,
++    GateFailed,
++    ApplyFailed,
++    SpatialOverlap,
++    ConflictSuperseded,
++    Other,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum KernelOutcome {
++    Promoted,
++    InProgress,
++    NotPromoted,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum KernelReasonCode {
++    AwaitingPromotion,
++    GateFailed,
++    ApplyFailed,
++    SupersededByConflict,
++    SupersededByNewerProposal,
++    Quarantined,
++    Rejected,
++    ExcludedFromPromotion,
++    MissingPromotionRecord,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelRevisionRef {
++    pub promotion_id: u64,
++    pub head_id: u64,
++    pub head_sequence: i64,
++    pub is_current_head: bool,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelPromotionRecord {
++    pub promotion_id: u64,
++    pub to_head_id: u64,
++    pub to_head_sequence: i64,
++    pub includes_target: bool,
++    pub excludes_target: bool,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelGateRecord {
++    pub status: KernelGateStatus,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelMetricEvent {
++    pub reason_kind: KernelEventReasonKind,
++    pub winner_proposal_id: Option<u64>,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelConflictSet {
++    pub resolved: bool,
++    pub active_choice_id: Option<u64>,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelProposalContext {
++    pub proposal_id: u64,
++    pub status: KernelProposalStatus,
++    pub repo_head_id: Option<u64>,
++    pub repo_head_sequence: i64,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelEventSignals {
++    pub has_gate_failed_event: bool,
++    pub has_apply_failed_event: bool,
++    pub has_overlap_or_conflict_event: bool,
++    pub superseded_winner_id: Option<u64>,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelReceiptFacts {
++    pub status: KernelProposalStatus,
++    pub landing_revision: Option<KernelRevisionRef>,
++    pub has_failed_gate: bool,
++    pub has_apply_failure: bool,
++    pub has_conflict_or_overlap: bool,
++    pub superseded_by: Option<u64>,
++    pub was_excluded_in_promotion: bool,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelReceiptDecision {
++    pub made_it_in: bool,
++    pub outcome: KernelOutcome,
++    pub revision: Option<KernelRevisionRef>,
++    pub reason_code: Option<KernelReasonCode>,
++    pub superseded_by: Option<u64>,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelEvidenceMeta {
++    pub promotions: usize,
++    pub gate_results: usize,
++    pub metric_events: usize,
++    pub conflict_sets: usize,
++    pub operation_nodes: usize,
++    pub has_head: bool,
++    pub has_snapshot: bool,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub struct KernelReceiptView {
++    pub decision: KernelReceiptDecision,
++    pub evidence_available: bool,
++    pub evidence_counts: KernelEvidenceMeta,
++    pub inline_evidence: Option<KernelEvidenceMeta>,
++}
++
++pub fn is_in_progress_status(status: KernelProposalStatus) -> bool
++// VERUS_SYNC_BEGIN:is_in_progress_status
++{
++    match status {
++        KernelProposalStatus::Ingested => true,
++        KernelProposalStatus::Pending => true,
++        KernelProposalStatus::Evaluating => true,
++        KernelProposalStatus::Promoted => false,
++        KernelProposalStatus::Rejected => false,
++        KernelProposalStatus::Quarantined => false,
++        KernelProposalStatus::Superseded => false,
++    }
++}
++// VERUS_SYNC_END:is_in_progress_status
++
++pub fn is_gate_failure(status: KernelGateStatus) -> bool
++// VERUS_SYNC_BEGIN:is_gate_failure
++{
++    match status {
++        KernelGateStatus::Fail => true,
++        KernelGateStatus::Error => true,
++        KernelGateStatus::Pending => false,
++        KernelGateStatus::Running => false,
++        KernelGateStatus::Pass => false,
++        KernelGateStatus::Skip => false,
++    }
++}
++// VERUS_SYNC_END:is_gate_failure
++
++pub fn is_current_head(
++    repo_head_id: Option<u64>,
++    repo_head_sequence: i64,
++    head_id: u64,
++    head_sequence: i64,
++) -> bool
++// VERUS_SYNC_BEGIN:is_current_head
++{
++    match repo_head_id {
++        Some(current_id) => current_id == head_id && repo_head_sequence == head_sequence,
++        None => false,
++    }
++}
++// VERUS_SYNC_END:is_current_head
++
++pub fn find_landing_promotion(promotions: &[KernelPromotionRecord]) -> Option<usize>
++// VERUS_SYNC_BEGIN:find_landing_promotion
++{
++    let mut i: usize = 0;
++    while i < promotions.len() {
++        if promotions[i].includes_target {
++            return Some(i);
++        }
++        i = i + 1;
++    }
++    None
++}
++// VERUS_SYNC_END:find_landing_promotion
++
++pub fn find_excluding_promotion(promotions: &[KernelPromotionRecord]) -> Option<usize>
++// VERUS_SYNC_BEGIN:find_excluding_promotion
++{
++    let mut i: usize = 0;
++    let mut found: Option<usize> = None;
++    while i < promotions.len() {
++        if promotions[i].excludes_target {
++            found = Some(i);
++        }
++        i = i + 1;
++    }
++    found
++}
++// VERUS_SYNC_END:find_excluding_promotion
++
++pub fn count_failed_gates(gates: &[KernelGateRecord]) -> usize
++// VERUS_SYNC_BEGIN:count_failed_gates
++{
++    let mut i: usize = 0;
++    let mut count: usize = 0;
++    while i < gates.len() {
++        if is_gate_failure(gates[i].status) {
++            count = count + 1;
++        }
++        i = i + 1;
++    }
++    count
++}
++// VERUS_SYNC_END:count_failed_gates
++
++pub fn scan_event_signals(
++    events: &[KernelMetricEvent],
++    proposal_id: u64,
++) -> KernelEventSignals
++// VERUS_SYNC_BEGIN:scan_event_signals
++{
++    let mut i: usize = 0;
++    let mut has_gate_failed_event = false;
++    let mut has_apply_failed_event = false;
++    let mut has_overlap_or_conflict_event = false;
++    let mut superseded_winner_id: Option<u64> = None;
++
++    while i < events.len() {
++        let ev = events[i];
++        match ev.reason_kind {
++            KernelEventReasonKind::GateFailed => {
++                has_gate_failed_event = true;
++            }
++            KernelEventReasonKind::ApplyFailed => {
++                has_apply_failed_event = true;
++            }
++            KernelEventReasonKind::SpatialOverlap => {
++                has_overlap_or_conflict_event = true;
++            }
++            KernelEventReasonKind::ConflictSuperseded => {
++                has_overlap_or_conflict_event = true;
++            }
++            KernelEventReasonKind::None => {}
++            KernelEventReasonKind::Other => {}
++        }
++        match ev.winner_proposal_id {
++            Some(w) => {
++                if w != proposal_id {
++                    superseded_winner_id = Some(w);
++                }
++            }
++            None => {}
++        }
++        i = i + 1;
++    }
++
++    KernelEventSignals {
++        has_gate_failed_event,
++        has_apply_failed_event,
++        has_overlap_or_conflict_event,
++        superseded_winner_id,
++    }
++}
++// VERUS_SYNC_END:scan_event_signals
++
++pub fn find_conflict_winner(conflicts: &[KernelConflictSet], proposal_id: u64) -> Option<u64>
++// VERUS_SYNC_BEGIN:find_conflict_winner
++{
++    let mut i: usize = 0;
++    while i < conflicts.len() {
++        let c = conflicts[i];
++        if c.resolved {
++            match c.active_choice_id {
++                Some(w) => {
++                    if w != proposal_id {
++                        return Some(w);
++                    }
++                }
++                None => {}
++            }
++        }
++        i = i + 1;
++    }
++    None
++}
++// VERUS_SYNC_END:find_conflict_winner
++
++pub fn derive_receipt_decision(facts: KernelReceiptFacts) -> KernelReceiptDecision
++// VERUS_SYNC_BEGIN:derive_receipt_decision
++{
++    match facts.status {
++        KernelProposalStatus::Promoted => match facts.landing_revision {
++            Some(rev) => KernelReceiptDecision {
++                made_it_in: true,
++                outcome: KernelOutcome::Promoted,
++                revision: Some(rev),
++                reason_code: None,
++                superseded_by: None,
++            },
++            None => KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::NotPromoted,
++                revision: None,
++                reason_code: Some(KernelReasonCode::MissingPromotionRecord),
++                superseded_by: None,
++            },
++        },
++        KernelProposalStatus::Ingested
++        | KernelProposalStatus::Pending
++        | KernelProposalStatus::Evaluating => {
++            let reason = if facts.has_failed_gate {
++                KernelReasonCode::GateFailed
++            } else if facts.has_apply_failure {
++                KernelReasonCode::ApplyFailed
++            } else if facts.was_excluded_in_promotion {
++                KernelReasonCode::ExcludedFromPromotion
++            } else {
++                KernelReasonCode::AwaitingPromotion
++            };
++            KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::InProgress,
++                revision: None,
++                reason_code: Some(reason),
++                superseded_by: None,
++            }
++        }
++        KernelProposalStatus::Rejected => {
++            let reason = if facts.has_failed_gate {
++                KernelReasonCode::GateFailed
++            } else if facts.has_apply_failure {
++                KernelReasonCode::ApplyFailed
++            } else if facts.was_excluded_in_promotion {
++                KernelReasonCode::ExcludedFromPromotion
++            } else {
++                KernelReasonCode::Rejected
++            };
++            KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::NotPromoted,
++                revision: None,
++                reason_code: Some(reason),
++                superseded_by: None,
++            }
++        }
++        KernelProposalStatus::Superseded => {
++            let reason = if facts.has_conflict_or_overlap {
++                KernelReasonCode::SupersededByConflict
++            } else {
++                KernelReasonCode::SupersededByNewerProposal
++            };
++            KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::NotPromoted,
++                revision: None,
++                reason_code: Some(reason),
++                superseded_by: facts.superseded_by,
++            }
++        }
++        KernelProposalStatus::Quarantined => KernelReceiptDecision {
++            made_it_in: false,
++            outcome: KernelOutcome::NotPromoted,
++            revision: None,
++            reason_code: Some(KernelReasonCode::Quarantined),
++            superseded_by: None,
++        },
++    }
++}
++// VERUS_SYNC_END:derive_receipt_decision
++
++pub fn project_receipt_view(
++    decision: KernelReceiptDecision,
++    evidence_meta: KernelEvidenceMeta,
++    include_evidence: bool,
++) -> KernelReceiptView
++// VERUS_SYNC_BEGIN:project_receipt_view
++{
++    KernelReceiptView {
++        decision,
++        evidence_available: true,
++        evidence_counts: evidence_meta,
++        inline_evidence: if include_evidence {
++            Some(evidence_meta)
++        } else {
++            None
++        },
++    }
++}
++// VERUS_SYNC_END:project_receipt_view
++
++pub fn derive_receipt_from_evidence(
++    ctx: KernelProposalContext,
++    promotions: &[KernelPromotionRecord],
++    gates: &[KernelGateRecord],
++    events: &[KernelMetricEvent],
++    conflicts: &[KernelConflictSet],
++) -> KernelReceiptDecision
++// VERUS_SYNC_BEGIN:derive_receipt_from_evidence
++{
++    let landing_idx = find_landing_promotion(promotions);
++    let landing_revision = match landing_idx {
++        Some(idx) => {
++            let p = promotions[idx];
++            let current = is_current_head(
++                ctx.repo_head_id,
++                ctx.repo_head_sequence,
++                p.to_head_id,
++                p.to_head_sequence,
++            );
++            Some(KernelRevisionRef {
++                promotion_id: p.promotion_id,
++                head_id: p.to_head_id,
++                head_sequence: p.to_head_sequence,
++                is_current_head: current,
++            })
++        }
++        None => None,
++    };
++
++    let failed_gate_count = count_failed_gates(gates);
++    let ev_signals = scan_event_signals(events, ctx.proposal_id);
++    let conflict_winner = find_conflict_winner(conflicts, ctx.proposal_id);
++    let (has_conflict_winner, superseded_by) = match conflict_winner {
++        Some(w) => (true, Some(w)),
++        None => (false, ev_signals.superseded_winner_id),
++    };
++    let excluding_idx = find_excluding_promotion(promotions);
++    let was_excluded = match excluding_idx {
++        Some(_) => true,
++        None => false,
++    };
++
++    let facts = KernelReceiptFacts {
++        status: ctx.status,
++        landing_revision,
++        has_failed_gate: failed_gate_count > 0 || ev_signals.has_gate_failed_event,
++        has_apply_failure: ev_signals.has_apply_failed_event,
++        has_conflict_or_overlap: ev_signals.has_overlap_or_conflict_event || has_conflict_winner,
++        superseded_by,
++        was_excluded_in_promotion: was_excluded,
++    };
++
++    derive_receipt_decision(facts)
++}
++// VERUS_SYNC_END:derive_receipt_from_evidence
++
++pub fn build_receipt_from_evidence(
++    ctx: KernelProposalContext,
++    promotions: &[KernelPromotionRecord],
++    gates: &[KernelGateRecord],
++    events: &[KernelMetricEvent],
++    conflicts: &[KernelConflictSet],
++    evidence_meta: KernelEvidenceMeta,
++    include_evidence: bool,
++) -> KernelReceiptView
++// VERUS_SYNC_BEGIN:build_receipt_from_evidence
++{
++    let decision = derive_receipt_from_evidence(ctx, promotions, gates, events, conflicts);
++    project_receipt_view(decision, evidence_meta, include_evidence)
++}
++// VERUS_SYNC_END:build_receipt_from_evidence
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::collections::BTreeMap;
++    use std::path::Path;
++
++    fn extract_sync_blocks(source: &str, strip_loop_specs: bool) -> BTreeMap<String, String> {
++        let mut blocks = BTreeMap::new();
++        let mut current_name: Option<String> = None;
++        let mut current_lines: Vec<String> = Vec::new();
++        let mut in_loop_spec = false;
++
++        for line in source.lines() {
++            let trimmed = line.trim();
++            if let Some(name) = trimmed.strip_prefix("// VERUS_SYNC_BEGIN:") {
++                assert!(
++                    current_name.is_none(),
++                    "Nested VERUS_SYNC_BEGIN for {}",
++                    name
++                );
++                current_name = Some(name.trim().to_string());
++                current_lines.clear();
++                in_loop_spec = false;
++                continue;
++            }
++            if let Some(name) = trimmed.strip_prefix("// VERUS_SYNC_END:") {
++                let open = current_name.take().expect("Unmatched VERUS_SYNC_END");
++                assert_eq!(open, name.trim(), "Mismatched VERUS_SYNC markers");
++                let normalized = current_lines
++                    .join(" ")
++                    .split_whitespace()
++                    .collect::<Vec<_>>()
++                    .join(" ");
++                blocks.insert(open, normalized);
++                current_lines.clear();
++                in_loop_spec = false;
++                continue;
++            }
++            if current_name.is_some() {
++                if strip_loop_specs && trimmed == "// VERUS_LOOP_SPEC_BEGIN" {
++                    in_loop_spec = true;
++                    continue;
++                }
++                if strip_loop_specs && trimmed == "// VERUS_LOOP_SPEC_END" {
++                    in_loop_spec = false;
++                    continue;
++                }
++                if !in_loop_spec {
++                    current_lines.push(trimmed.to_string());
++                }
++            }
++        }
++        assert!(current_name.is_none(), "Unclosed VERUS_SYNC_BEGIN");
++        blocks
++    }
++
++    #[test]
++    fn test_verus_kernel_body_parity() {
++        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
++        let runtime_src = std::fs::read_to_string(manifest_dir.join("src/receipt_core.rs"))
++            .expect("read receipt_core.rs");
++        let verus_src = std::fs::read_to_string(manifest_dir.join("verus/receipt_verify.rs"))
++            .expect("read verus/receipt_verify.rs");
++
++        // Ensure Verus proof file contains no cheating primitives.
++        for forbidden in [
++            "assume(",
++            "admit(",
++            "external_body",
++            "external_fn_specification",
++            "external_type_specification",
++            "exec_allows_no_decreases_clause",
++            "unsafe {",
++        ] {
++            assert!(
++                !verus_src.contains(forbidden),
++                "Verus proof file must not contain forbidden primitive '{}'",
++                forbidden
++            );
++        }
++
++        let runtime_blocks = extract_sync_blocks(&runtime_src, false);
++        let verus_blocks = extract_sync_blocks(&verus_src, true);
++
++        assert_eq!(
++            runtime_blocks.len(),
++            12,
++            "Expected all 12 kernel functions to be parity-checked"
++        );
++        assert_eq!(
++            runtime_blocks.keys().collect::<Vec<_>>(),
++            verus_blocks.keys().collect::<Vec<_>>(),
++            "Runtime and Verus kernel function sets differ"
++        );
++
++        for (name, runtime_body) in &runtime_blocks {
++            let verus_body = verus_blocks.get(name).expect("missing Verus block");
++            assert_eq!(
++                runtime_body, verus_body,
++                "Kernel body mismatch for function '{}'",
++                name
++            );
++        }
++    }
++
++    #[test]
++    fn test_exhaustive_receipt_decision_invariants() {
++        let statuses = [
++            KernelProposalStatus::Ingested,
++            KernelProposalStatus::Pending,
++            KernelProposalStatus::Evaluating,
++            KernelProposalStatus::Promoted,
++            KernelProposalStatus::Rejected,
++            KernelProposalStatus::Quarantined,
++            KernelProposalStatus::Superseded,
++        ];
++        let revisions = [
++            None,
++            Some(KernelRevisionRef {
++                promotion_id: 10,
++                head_id: 20,
++                head_sequence: 3,
++                is_current_head: true,
++            }),
++            Some(KernelRevisionRef {
++                promotion_id: 11,
++                head_id: 21,
++                head_sequence: 2,
++                is_current_head: false,
++            }),
++        ];
++        let meta = KernelEvidenceMeta {
++            promotions: 2,
++            gate_results: 3,
++            metric_events: 1,
++            conflict_sets: 1,
++            operation_nodes: 1,
++            has_head: true,
++            has_snapshot: true,
++        };
++
++        let mut checked = 0usize;
++        for &status in &statuses {
++            for &landing_revision in &revisions {
++                for has_failed_gate in [false, true] {
++                    for has_apply_failure in [false, true] {
++                        for has_conflict_or_overlap in [false, true] {
++                            for superseded_by in [None, Some(99u64)] {
++                                for was_excluded_in_promotion in [false, true] {
++                                    let facts = KernelReceiptFacts {
++                                        status,
++                                        landing_revision,
++                                        has_failed_gate,
++                                        has_apply_failure,
++                                        has_conflict_or_overlap,
++                                        superseded_by,
++                                        was_excluded_in_promotion,
++                                    };
++                                    let d = derive_receipt_decision(facts);
++
++                                    // T1: Dichotomy & completeness
++                                    assert_eq!(d.made_it_in, d.outcome == KernelOutcome::Promoted);
++                                    assert_eq!(d.made_it_in, d.revision.is_some());
++                                    assert_eq!(!d.made_it_in, d.reason_code.is_some());
++                                    assert_ne!(d.revision.is_some(), d.reason_code.is_some());
++
++                                    // T2: Revision soundness
++                                    if d.made_it_in {
++                                        assert_eq!(status, KernelProposalStatus::Promoted);
++                                        assert_eq!(d.revision, landing_revision);
++                                    }
++
++                                    // T3: Status alignment & reason soundness
++                                    if is_in_progress_status(status) {
++                                        assert_eq!(d.outcome, KernelOutcome::InProgress);
++                                        assert!(!d.made_it_in);
++                                    }
++                                    if d.superseded_by.is_some() {
++                                        assert_eq!(status, KernelProposalStatus::Superseded);
++                                        assert_eq!(d.superseded_by, superseded_by);
++                                    }
++                                    if d.reason_code == Some(KernelReasonCode::MissingPromotionRecord)
++                                    {
++                                        assert_eq!(status, KernelProposalStatus::Promoted);
++                                        assert!(landing_revision.is_none());
++                                    }
++
++                                    // T4: Evidence toggle invariance
++                                    let short_v = project_receipt_view(d, meta, false);
++                                    let full_v = project_receipt_view(d, meta, true);
++                                    assert_eq!(short_v.decision, full_v.decision);
++                                    assert!(short_v.evidence_available && full_v.evidence_available);
++                                    assert_eq!(short_v.evidence_counts, meta);
++                                    assert_eq!(full_v.evidence_counts, meta);
++                                    assert!(short_v.inline_evidence.is_none());
++                                    assert_eq!(full_v.inline_evidence, Some(meta));
++
++                                    checked += 1;
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        assert_eq!(checked, 7 * 3 * 2 * 2 * 2 * 2 * 2);
++    }
++
++    #[test]
++    fn test_scanners_and_end_to_end_pipeline() {
++        let promotions = [
++            KernelPromotionRecord {
++                promotion_id: 1,
++                to_head_id: 100,
++                to_head_sequence: 1,
++                includes_target: false,
++                excludes_target: true,
++            },
++            KernelPromotionRecord {
++                promotion_id: 2,
++                to_head_id: 101,
++                to_head_sequence: 2,
++                includes_target: true,
++                excludes_target: false,
++            },
++            KernelPromotionRecord {
++                promotion_id: 3,
++                to_head_id: 102,
++                to_head_sequence: 3,
++                includes_target: true,
++                excludes_target: true,
++            },
++        ];
++        assert_eq!(find_landing_promotion(&promotions), Some(1));
++        assert_eq!(find_excluding_promotion(&promotions), Some(2));
++
++        let gates = [
++            KernelGateRecord {
++                status: KernelGateStatus::Pass,
++            },
++            KernelGateRecord {
++                status: KernelGateStatus::Fail,
++            },
++            KernelGateRecord {
++                status: KernelGateStatus::Error,
++            },
++        ];
++        assert_eq!(count_failed_gates(&gates), 2);
++
++        // Self-winner must be ignored; non-self winner preserved.
++        let events = [
++            KernelMetricEvent {
++                reason_kind: KernelEventReasonKind::ConflictSuperseded,
++                winner_proposal_id: Some(42),
++            },
++            KernelMetricEvent {
++                reason_kind: KernelEventReasonKind::Other,
++                winner_proposal_id: Some(77),
++            },
++        ];
++        let sigs = scan_event_signals(&events, 42);
++        assert!(sigs.has_overlap_or_conflict_event);
++        assert_eq!(sigs.superseded_winner_id, Some(77));
++
++        let conflicts = [
++            KernelConflictSet {
++                resolved: false,
++                active_choice_id: Some(55),
++            },
++            KernelConflictSet {
++                resolved: true,
++                active_choice_id: Some(42),
++            },
++            KernelConflictSet {
++                resolved: true,
++                active_choice_id: Some(88),
++            },
++        ];
++        assert_eq!(find_conflict_winner(&conflicts, 42), Some(88));
++
++        let ctx = KernelProposalContext {
++            proposal_id: 42,
++            status: KernelProposalStatus::Superseded,
++            repo_head_id: Some(102),
++            repo_head_sequence: 3,
++        };
++        let meta = KernelEvidenceMeta {
++            promotions: 3,
++            gate_results: 3,
++            metric_events: 2,
++            conflict_sets: 3,
++            operation_nodes: 0,
++            has_head: false,
++            has_snapshot: false,
++        };
++        let view = build_receipt_from_evidence(
++            ctx,
++            &promotions,
++            &gates,
++            &events,
++            &conflicts,
++            meta,
++            false,
++        );
++        assert!(!view.decision.made_it_in);
++        assert_eq!(view.decision.outcome, KernelOutcome::NotPromoted);
++        assert_eq!(
++            view.decision.reason_code,
++            Some(KernelReasonCode::SupersededByConflict)
++        );
++        assert_eq!(view.decision.superseded_by, Some(88));
++        assert!(view.inline_evidence.is_none());
++    }
++}
+diff --git a/aether-rs/crates/services/src/receipt_service.rs b/aether-rs/crates/services/src/receipt_service.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4730d867f61aa94164c62ba3ef59ef6982f9968c
+--- /dev/null
++++ b/aether-rs/crates/services/src/receipt_service.rs
+@@ -0,0 +1,1087 @@
++use crate::db;
++use crate::receipt_core::{
++    build_receipt_from_evidence, is_gate_failure, KernelConflictSet, KernelEventReasonKind,
++    KernelEvidenceMeta, KernelGateRecord, KernelGateStatus, KernelMetricEvent, KernelOutcome,
++    KernelPromotionRecord, KernelProposalContext, KernelProposalStatus, KernelReasonCode,
++};
++use models::entities::{
++    AetherHead, ConflictSet, GateResult, GateStatus, OperationGraphNode, Promotion, Proposal,
++    ProposalStatus, Repository, Snapshot,
++};
++use models::receipt::{
++    EvidenceCounts, NonPromotionReason, PromotionReceipt, PromotionReceiptEvidence,
++    ReachedRevision, ReceiptMetricEvent, ReceiptOutcome, ReceiptReasonCode,
++};
++use std::collections::{HashMap, HashSet};
++
++#[cfg(all(feature = "db-sqlite", not(feature = "db-postgres")))]
++mod queries {
++    pub const GET_REPO: &str = "SELECT * FROM aether_repositories WHERE id = ?";
++    pub const GET_PROPOSAL: &str = "SELECT * FROM aether_proposals WHERE id = ? AND repo_id = ?";
++    pub const LIST_PROMOTIONS: &str =
++        "SELECT * FROM aether_promotions WHERE repo_id = ? ORDER BY to_head_sequence ASC, created_at ASC, id ASC";
++    pub const GET_HEAD: &str = "SELECT * FROM aether_heads WHERE id = ? AND repo_id = ?";
++    pub const GET_SNAPSHOT: &str = "SELECT * FROM aether_snapshots WHERE id = ? AND repo_id = ?";
++    pub const LIST_SNAPSHOTS: &str =
++        "SELECT * FROM aether_snapshots WHERE repo_id = ? ORDER BY created_at ASC, id ASC";
++    pub const LIST_OPERATION_NODES: &str =
++        "SELECT * FROM aether_operation_graph_nodes WHERE repo_id = ? AND promotion_id = ? ORDER BY created_at ASC, id ASC";
++    pub const LIST_DIRECT_GATES: &str =
++        "SELECT * FROM aether_gate_results WHERE repo_id = ? AND proposal_id = ? ORDER BY started_at ASC, id ASC";
++    pub const LIST_SNAPSHOT_GATES: &str =
++        "SELECT * FROM aether_gate_results WHERE repo_id = ? AND snapshot_id = ? ORDER BY started_at ASC, id ASC";
++    pub const LIST_METRIC_EVENTS: &str =
++        "SELECT id, repo_id, proposal_id, event_type, event_reason, path, created_at FROM aether_system_metric_events WHERE repo_id = ? AND proposal_id = ? ORDER BY created_at ASC, id ASC";
++    pub const LIST_CONFLICT_SETS: &str =
++        "SELECT * FROM aether_conflict_sets WHERE repo_id = ? ORDER BY created_at ASC, id ASC";
++}
++
++#[cfg(feature = "db-postgres")]
++mod queries {
++    pub const GET_REPO: &str = "SELECT * FROM aether_repositories WHERE id = $1";
++    pub const GET_PROPOSAL: &str = "SELECT * FROM aether_proposals WHERE id = $1 AND repo_id = $2";
++    pub const LIST_PROMOTIONS: &str =
++        "SELECT * FROM aether_promotions WHERE repo_id = $1 ORDER BY to_head_sequence ASC, created_at ASC, id ASC";
++    pub const GET_HEAD: &str = "SELECT * FROM aether_heads WHERE id = $1 AND repo_id = $2";
++    pub const GET_SNAPSHOT: &str = "SELECT * FROM aether_snapshots WHERE id = $1 AND repo_id = $2";
++    pub const LIST_SNAPSHOTS: &str =
++        "SELECT * FROM aether_snapshots WHERE repo_id = $1 ORDER BY created_at ASC, id ASC";
++    pub const LIST_OPERATION_NODES: &str =
++        "SELECT * FROM aether_operation_graph_nodes WHERE repo_id = $1 AND promotion_id = $2 ORDER BY created_at ASC, id ASC";
++    pub const LIST_DIRECT_GATES: &str =
++        "SELECT * FROM aether_gate_results WHERE repo_id = $1 AND proposal_id = $2 ORDER BY started_at ASC, id ASC";
++    pub const LIST_SNAPSHOT_GATES: &str =
++        "SELECT * FROM aether_gate_results WHERE repo_id = $1 AND snapshot_id = $2 ORDER BY started_at ASC, id ASC";
++    pub const LIST_METRIC_EVENTS: &str =
++        "SELECT id, repo_id, proposal_id, event_type, event_reason, path, created_at FROM aether_system_metric_events WHERE repo_id = $1 AND proposal_id = $2 ORDER BY created_at ASC, id ASC";
++    pub const LIST_CONFLICT_SETS: &str =
++        "SELECT * FROM aether_conflict_sets WHERE repo_id = $1 ORDER BY created_at ASC, id ASC";
++}
++
++/// Bijective interning table mapping request-scoped string IDs to dense `u64`
++/// identifiers for the Verus-verified pure kernel.
++struct IdInterner {
++    to_id: HashMap<String, u64>,
++    from_id: Vec<String>,
++}
++
++impl IdInterner {
++    fn new() -> Self {
++        Self {
++            to_id: HashMap::new(),
++            from_id: Vec::new(),
++        }
++    }
++
++    fn intern(&mut self, value: &str) -> u64 {
++        if let Some(&id) = self.to_id.get(value) {
++            return id;
++        }
++        let id = self.from_id.len() as u64;
++        self.from_id.push(value.to_string());
++        self.to_id.insert(value.to_string(), id);
++        id
++    }
++
++    fn resolve(&self, id: u64) -> Option<String> {
++        self.from_id.get(id as usize).cloned()
++    }
++}
++
++fn parse_string_array(raw_json: &str) -> Vec<String> {
++    serde_json::from_str::<Vec<String>>(raw_json).unwrap_or_default()
++}
++
++fn map_proposal_status(status: &ProposalStatus) -> KernelProposalStatus {
++    match status {
++        ProposalStatus::Ingested => KernelProposalStatus::Ingested,
++        ProposalStatus::Pending => KernelProposalStatus::Pending,
++        ProposalStatus::Evaluating => KernelProposalStatus::Evaluating,
++        ProposalStatus::Promoted => KernelProposalStatus::Promoted,
++        ProposalStatus::Rejected => KernelProposalStatus::Rejected,
++        ProposalStatus::Quarantined => KernelProposalStatus::Quarantined,
++        ProposalStatus::Superseded => KernelProposalStatus::Superseded,
++    }
++}
++
++fn proposal_status_label(status: &ProposalStatus) -> &'static str {
++    match status {
++        ProposalStatus::Ingested => "INGESTED",
++        ProposalStatus::Pending => "PENDING",
++        ProposalStatus::Evaluating => "EVALUATING",
++        ProposalStatus::Promoted => "PROMOTED",
++        ProposalStatus::Rejected => "REJECTED",
++        ProposalStatus::Quarantined => "QUARANTINED",
++        ProposalStatus::Superseded => "SUPERSEDED",
++    }
++}
++
++fn map_gate_status(status: &GateStatus) -> KernelGateStatus {
++    match status {
++        GateStatus::Pending => KernelGateStatus::Pending,
++        GateStatus::Running => KernelGateStatus::Running,
++        GateStatus::Pass => KernelGateStatus::Pass,
++        GateStatus::Fail => KernelGateStatus::Fail,
++        GateStatus::Skip => KernelGateStatus::Skip,
++        GateStatus::Error => KernelGateStatus::Error,
++    }
++}
++
++fn map_outcome(outcome: KernelOutcome) -> ReceiptOutcome {
++    match outcome {
++        KernelOutcome::Promoted => ReceiptOutcome::Promoted,
++        KernelOutcome::InProgress => ReceiptOutcome::InProgress,
++        KernelOutcome::NotPromoted => ReceiptOutcome::NotPromoted,
++    }
++}
++
++fn map_reason_code(code: KernelReasonCode) -> ReceiptReasonCode {
++    match code {
++        KernelReasonCode::AwaitingPromotion => ReceiptReasonCode::AwaitingPromotion,
++        KernelReasonCode::GateFailed => ReceiptReasonCode::GateFailed,
++        KernelReasonCode::ApplyFailed => ReceiptReasonCode::ApplyFailed,
++        KernelReasonCode::SupersededByConflict => ReceiptReasonCode::SupersededByConflict,
++        KernelReasonCode::SupersededByNewerProposal => ReceiptReasonCode::SupersededByNewerProposal,
++        KernelReasonCode::Quarantined => ReceiptReasonCode::Quarantined,
++        KernelReasonCode::Rejected => ReceiptReasonCode::Rejected,
++        KernelReasonCode::ExcludedFromPromotion => ReceiptReasonCode::ExcludedFromPromotion,
++        KernelReasonCode::MissingPromotionRecord => ReceiptReasonCode::MissingPromotionRecord,
++    }
++}
++
++pub(crate) fn classify_event_reason(raw: Option<&str>) -> (KernelEventReasonKind, Option<String>) {
++    let text = match raw.map(str::trim).filter(|s| !s.is_empty()) {
++        Some(t) => t,
++        None => return (KernelEventReasonKind::None, None),
++    };
++
++    const SUPERSEDED_PREFIX: &str = "superseded by ";
++    if text.len() >= SUPERSEDED_PREFIX.len()
++        && text.is_char_boundary(SUPERSEDED_PREFIX.len())
++        && text[..SUPERSEDED_PREFIX.len()].eq_ignore_ascii_case(SUPERSEDED_PREFIX)
++    {
++        let winner = text[SUPERSEDED_PREFIX.len()..]
++            .split_whitespace()
++            .next()
++            .map(str::to_string);
++        return (KernelEventReasonKind::ConflictSuperseded, winner);
++    }
++
++    let lower = text.to_ascii_lowercase();
++    if lower.contains("gate") && (lower.contains("fail") || lower.contains("error")) {
++        (KernelEventReasonKind::GateFailed, None)
++    } else if lower.contains("apply") && lower.contains("fail") {
++        (KernelEventReasonKind::ApplyFailed, None)
++    } else if lower.contains("overlap") || lower.contains("spatial") || lower.contains("conflict") {
++        (KernelEventReasonKind::SpatialOverlap, None)
++    } else {
++        (KernelEventReasonKind::Other, None)
++    }
++}
++
++struct LoadedReceiptData {
++    repo: Repository,
++    evidence: PromotionReceiptEvidence,
++    /// Per-promotion `(includes_target, excludes_target)` flags aligned with
++    /// `evidence.related_promotions`.
++    promotion_membership: Vec<(bool, bool)>,
++}
++
++/// Read-only service for building concise promotion receipts and serving full
++/// persisted promotion evidence without altering promotion decisions.
++pub struct ReceiptService {
++    pool: db::Pool,
++}
++
++impl ReceiptService {
++    pub fn new(pool: db::Pool) -> Self {
++        Self { pool }
++    }
++
++    async fn load_receipt_data(
++        &self,
++        repo_id: &str,
++        proposal_id: &str,
++    ) -> Result<Option<LoadedReceiptData>, sqlx::Error> {
++        let repo = match sqlx::query_as::<_, Repository>(queries::GET_REPO)
++            .bind(repo_id)
++            .fetch_optional(&self.pool)
++            .await?
++        {
++            Some(r) => r,
++            None => return Ok(None),
++        };
++
++        let proposal = match sqlx::query_as::<_, Proposal>(queries::GET_PROPOSAL)
++            .bind(proposal_id)
++            .bind(repo_id)
++            .fetch_optional(&self.pool)
++            .await?
++        {
++            Some(p) => p,
++            None => return Ok(None),
++        };
++
++        let all_promotions = sqlx::query_as::<_, Promotion>(queries::LIST_PROMOTIONS)
++            .bind(repo_id)
++            .fetch_all(&self.pool)
++            .await?;
++
++        let mut related_promotions = Vec::new();
++        let mut promotion_membership = Vec::new();
++        let mut landing_promotion: Option<Promotion> = None;
++
++        for prom in all_promotions {
++            let included = parse_string_array(&prom.included_proposals);
++            let excluded = parse_string_array(&prom.excluded_proposals);
++            let includes_target = included.iter().any(|id| id == proposal_id);
++            let excludes_target = excluded.iter().any(|id| id == proposal_id);
++            if includes_target || excludes_target {
++                if includes_target && landing_promotion.is_none() {
++                    landing_promotion = Some(prom.clone());
++                }
++                related_promotions.push(prom);
++                promotion_membership.push((includes_target, excludes_target));
++            }
++        }
++
++        let mut head: Option<AetherHead> = None;
++        let mut snapshot: Option<Snapshot> = None;
++        let mut operation_nodes: Vec<OperationGraphNode> = Vec::new();
++
++        if let Some(ref lp) = landing_promotion {
++            head = sqlx::query_as::<_, AetherHead>(queries::GET_HEAD)
++                .bind(&lp.to_head_id)
++                .bind(repo_id)
++                .fetch_optional(&self.pool)
++                .await?;
++
++            if let Some(ref h) = head {
++                snapshot = sqlx::query_as::<_, Snapshot>(queries::GET_SNAPSHOT)
++                    .bind(&h.snapshot_id)
++                    .bind(repo_id)
++                    .fetch_optional(&self.pool)
++                    .await?;
++            }
++
++            operation_nodes = sqlx::query_as::<_, OperationGraphNode>(queries::LIST_OPERATION_NODES)
++                .bind(repo_id)
++                .bind(&lp.id)
++                .fetch_all(&self.pool)
++                .await?;
++        }
++
++        // Gather gate results both directly attributed to this proposal and
++        // batch-attributed via snapshots whose `included_proposals` contains it.
++        let mut gate_results: Vec<GateResult> = Vec::new();
++        let mut seen_gate_ids: HashSet<String> = HashSet::new();
++
++        let direct_gates = sqlx::query_as::<_, GateResult>(queries::LIST_DIRECT_GATES)
++            .bind(repo_id)
++            .bind(proposal_id)
++            .fetch_all(&self.pool)
++            .await?;
++        for gr in direct_gates {
++            if seen_gate_ids.insert(gr.id.clone()) {
++                gate_results.push(gr);
++            }
++        }
++
++        let all_snapshots = sqlx::query_as::<_, Snapshot>(queries::LIST_SNAPSHOTS)
++            .bind(repo_id)
++            .fetch_all(&self.pool)
++            .await?;
++        let mut matching_snapshot_ids: Vec<String> = Vec::new();
++        let mut seen_snapshot_ids: HashSet<String> = HashSet::new();
++        if let Some(ref snap) = snapshot {
++            seen_snapshot_ids.insert(snap.id.clone());
++            matching_snapshot_ids.push(snap.id.clone());
++        }
++        for snap in all_snapshots {
++            let included = parse_string_array(&snap.included_proposals);
++            if included.iter().any(|id| id == proposal_id) && seen_snapshot_ids.insert(snap.id.clone())
++            {
++                matching_snapshot_ids.push(snap.id);
++            }
++        }
++
++        for snap_id in &matching_snapshot_ids {
++            let snap_gates = sqlx::query_as::<_, GateResult>(queries::LIST_SNAPSHOT_GATES)
++                .bind(repo_id)
++                .bind(snap_id)
++                .fetch_all(&self.pool)
++                .await?;
++            for gr in snap_gates {
++                let attributable = match &gr.proposal_id {
++                    None => true,
++                    Some(pid) => pid == proposal_id,
++                };
++                if attributable && seen_gate_ids.insert(gr.id.clone()) {
++                    gate_results.push(gr);
++                }
++            }
++        }
++
++        let metric_events = sqlx::query_as::<_, ReceiptMetricEvent>(queries::LIST_METRIC_EVENTS)
++            .bind(repo_id)
++            .bind(proposal_id)
++            .fetch_all(&self.pool)
++            .await?;
++
++        let all_conflicts = sqlx::query_as::<_, ConflictSet>(queries::LIST_CONFLICT_SETS)
++            .bind(repo_id)
++            .fetch_all(&self.pool)
++            .await?;
++        let mut conflict_sets = Vec::new();
++        for cs in all_conflicts {
++            let linked_by_id = proposal.conflict_set_id.as_deref() == Some(cs.id.as_str());
++            let linked_by_list = parse_string_array(&cs.proposal_ids)
++                .iter()
++                .any(|id| id == proposal_id);
++            if linked_by_id || linked_by_list {
++                conflict_sets.push(cs);
++            }
++        }
++
++        Ok(Some(LoadedReceiptData {
++            repo,
++            evidence: PromotionReceiptEvidence {
++                proposal,
++                landing_promotion,
++                related_promotions,
++                head,
++                snapshot,
++                operation_nodes,
++                gate_results,
++                metric_events,
++                conflict_sets,
++            },
++            promotion_membership,
++        }))
++    }
++
++    pub async fn get_evidence(
++        &self,
++        repo_id: &str,
++        proposal_id: &str,
++    ) -> Result<Option<PromotionReceiptEvidence>, sqlx::Error> {
++        let loaded = match self.load_receipt_data(repo_id, proposal_id).await? {
++            Some(d) => d,
++            None => return Ok(None),
++        };
++        Ok(Some(loaded.evidence))
++    }
++
++    pub async fn get_receipt(
++        &self,
++        repo_id: &str,
++        proposal_id: &str,
++        include_evidence: bool,
++    ) -> Result<Option<PromotionReceipt>, sqlx::Error> {
++        let loaded = match self.load_receipt_data(repo_id, proposal_id).await? {
++            Some(d) => d,
++            None => return Ok(None),
++        };
++
++        Ok(Some(assemble_receipt(loaded, include_evidence)))
++    }
++}
++
++fn assemble_receipt(loaded: LoadedReceiptData, include_evidence: bool) -> PromotionReceipt {
++    let LoadedReceiptData {
++        repo,
++        evidence,
++        promotion_membership,
++    } = loaded;
++
++    let mut interner = IdInterner::new();
++    let target_prop_u64 = interner.intern(&evidence.proposal.id);
++    let repo_head_u64 = repo.head_id.as_deref().map(|h| interner.intern(h));
++
++    let kernel_promotions: Vec<KernelPromotionRecord> = evidence
++        .related_promotions
++        .iter()
++        .zip(promotion_membership.iter())
++        .map(|(prom, &(includes_target, excludes_target))| KernelPromotionRecord {
++            promotion_id: interner.intern(&prom.id),
++            to_head_id: interner.intern(&prom.to_head_id),
++            to_head_sequence: prom.to_head_sequence,
++            includes_target,
++            excludes_target,
++        })
++        .collect();
++
++    let kernel_gates: Vec<KernelGateRecord> = evidence
++        .gate_results
++        .iter()
++        .map(|gr| KernelGateRecord {
++            status: map_gate_status(&gr.status),
++        })
++        .collect();
++
++    let kernel_events: Vec<KernelMetricEvent> = evidence
++        .metric_events
++        .iter()
++        .map(|ev| {
++            let (reason_kind, winner) = classify_event_reason(ev.event_reason.as_deref());
++            let winner_proposal_id = winner.as_deref().map(|w| interner.intern(w));
++            KernelMetricEvent {
++                reason_kind,
++                winner_proposal_id,
++            }
++        })
++        .collect();
++
++    let kernel_conflicts: Vec<KernelConflictSet> = evidence
++        .conflict_sets
++        .iter()
++        .map(|cs| KernelConflictSet {
++            resolved: cs.resolved,
++            active_choice_id: cs.active_choice_id.as_deref().map(|w| interner.intern(w)),
++        })
++        .collect();
++
++    let evidence_meta = KernelEvidenceMeta {
++        promotions: evidence.related_promotions.len(),
++        gate_results: evidence.gate_results.len(),
++        metric_events: evidence.metric_events.len(),
++        conflict_sets: evidence.conflict_sets.len(),
++        operation_nodes: evidence.operation_nodes.len(),
++        has_head: evidence.head.is_some(),
++        has_snapshot: evidence.snapshot.is_some(),
++    };
++
++    let ctx = KernelProposalContext {
++        proposal_id: target_prop_u64,
++        status: map_proposal_status(&evidence.proposal.status),
++        repo_head_id: repo_head_u64,
++        repo_head_sequence: repo.head_sequence,
++    };
++
++    let view = build_receipt_from_evidence(
++        ctx,
++        &kernel_promotions,
++        &kernel_gates,
++        &kernel_events,
++        &kernel_conflicts,
++        evidence_meta,
++        include_evidence,
++    );
++
++    let decision = view.decision;
++    let outcome = map_outcome(decision.outcome);
++    let proposal_status = evidence.proposal.status.clone();
++    let status_label = proposal_status_label(&proposal_status);
++
++    let revision = decision.revision.map(|rev| {
++        let promotion_id = interner
++            .resolve(rev.promotion_id)
++            .unwrap_or_else(|| evidence.landing_promotion.as_ref().map(|p| p.id.clone()).unwrap_or_default());
++        let head_id = interner
++            .resolve(rev.head_id)
++            .unwrap_or_else(|| evidence.landing_promotion.as_ref().map(|p| p.to_head_id.clone()).unwrap_or_default());
++        let promoted_at = evidence
++            .landing_promotion
++            .as_ref()
++            .map(|p| p.created_at)
++            .or(evidence.proposal.promoted_at)
++            .unwrap_or(evidence.proposal.submitted_at);
++
++        ReachedRevision {
++            promotion_id,
++            head_id,
++            head_sequence: rev.head_sequence,
++            snapshot_id: evidence.head.as_ref().map(|h| h.snapshot_id.clone()),
++            content_hash: evidence.snapshot.as_ref().map(|s| s.content_hash.clone()),
++            promoted_at,
++            is_current_head: rev.is_current_head,
++        }
++    });
++
++    let reason = decision.reason_code.map(|kcode| {
++        let code = map_reason_code(kcode);
++        let superseded_by = decision
++            .superseded_by
++            .and_then(|wid| interner.resolve(wid));
++
++        let mut failed_gates: Vec<String> = Vec::new();
++        let mut first_failed_exit: Option<(String, Option<i64>)> = None;
++        for gr in &evidence.gate_results {
++            if is_gate_failure(map_gate_status(&gr.status)) {
++                if first_failed_exit.is_none() {
++                    first_failed_exit = Some((gr.gate_name.clone(), gr.exit_code));
++                }
++                if !failed_gates.contains(&gr.gate_name) {
++                    failed_gates.push(gr.gate_name.clone());
++                }
++            }
++        }
++
++        let latest_event_reason = evidence
++            .metric_events
++            .iter()
++            .rev()
++            .find_map(|ev| ev.event_reason.as_deref().map(str::trim).filter(|s| !s.is_empty()))
++            .map(str::to_string);
++
++        let reason_summary = build_reason_summary(
++            code,
++            status_label,
++            &failed_gates,
++            first_failed_exit.as_ref(),
++            superseded_by.as_deref(),
++            latest_event_reason.as_deref(),
++        );
++
++        NonPromotionReason {
++            code,
++            summary: reason_summary,
++            superseded_by,
++            failed_gates,
++        }
++    });
++
++    let summary = if let Some(ref rev) = revision {
++        format!(
++            "Promoted in {} at revision seq {} (head {}).",
++            rev.promotion_id, rev.head_sequence, rev.head_id
++        )
++    } else if let Some(ref r) = reason {
++        match outcome {
++            ReceiptOutcome::InProgress => format!("In progress ({}): {}", status_label, r.summary),
++            ReceiptOutcome::NotPromoted => {
++                format!("Not promoted ({}): {}", status_label, r.summary)
++            }
++            ReceiptOutcome::Promoted => r.summary.clone(),
++        }
++    } else {
++        format!("Proposal status: {}", status_label)
++    };
++
++    let evidence_url = format!(
++        "/v1/repos/{}/proposals/{}/receipt?include_evidence=true",
++        repo.id, evidence.proposal.id
++    );
++
++    let evidence_counts = EvidenceCounts {
++        promotions: view.evidence_counts.promotions,
++        gate_results: view.evidence_counts.gate_results,
++        metric_events: view.evidence_counts.metric_events,
++        conflict_sets: view.evidence_counts.conflict_sets,
++        operation_nodes: view.evidence_counts.operation_nodes,
++        has_head: view.evidence_counts.has_head,
++        has_snapshot: view.evidence_counts.has_snapshot,
++    };
++
++    let proposal_id = evidence.proposal.id.clone();
++    let inline_evidence = if view.inline_evidence.is_some() {
++        Some(evidence)
++    } else {
++        None
++    };
++
++    PromotionReceipt {
++        repo_id: repo.id,
++        proposal_id,
++        proposal_status,
++        made_it_in: decision.made_it_in,
++        outcome,
++        summary,
++        revision,
++        reason,
++        evidence_url,
++        evidence_counts,
++        evidence: inline_evidence,
++    }
++}
++
++fn build_reason_summary(
++    code: ReceiptReasonCode,
++    status_label: &str,
++    failed_gates: &[String],
++    first_failed_exit: Option<&(String, Option<i64>)>,
++    superseded_by: Option<&str>,
++    latest_event_reason: Option<&str>,
++) -> String {
++    match code {
++        ReceiptReasonCode::AwaitingPromotion => {
++            format!("proposal is {} and awaiting promotion.", status_label)
++        }
++        ReceiptReasonCode::GateFailed => {
++            if failed_gates.len() == 1 {
++                if let Some((name, Some(exit_code))) = first_failed_exit {
++                    format!("failed gate '{}' (exit code {}).", name, exit_code)
++                } else {
++                    format!("failed gate '{}'.", failed_gates[0])
++                }
++            } else if failed_gates.len() > 1 {
++                format!(
++                    "failed {} gates: {}.",
++                    failed_gates.len(),
++                    failed_gates.join(", ")
++                )
++            } else if let Some(ev_reason) = latest_event_reason {
++                format!("required gate failed ({}).", ev_reason)
++            } else {
++                "required gate failed.".to_string()
++            }
++        }
++        ReceiptReasonCode::ApplyFailed => {
++            if let Some(ev_reason) = latest_event_reason {
++                format!("change could not be applied ({}).", ev_reason)
++            } else {
++                "change could not be applied cleanly.".to_string()
++            }
++        }
++        ReceiptReasonCode::SupersededByConflict => {
++            if let Some(winner) = superseded_by {
++                format!("superseded in conflict resolution by {}.", winner)
++            } else if let Some(ev_reason) = latest_event_reason {
++                format!("superseded due to conflict/overlap ({}).", ev_reason)
++            } else {
++                "superseded due to conflict or spatial overlap.".to_string()
++            }
++        }
++        ReceiptReasonCode::SupersededByNewerProposal => {
++            if let Some(winner) = superseded_by {
++                format!("superseded by {}.", winner)
++            } else {
++                "superseded by a newer proposal.".to_string()
++            }
++        }
++        ReceiptReasonCode::Quarantined => {
++            if let Some(ev_reason) = latest_event_reason {
++                format!("proposal was quarantined ({}).", ev_reason)
++            } else {
++                "proposal was quarantined.".to_string()
++            }
++        }
++        ReceiptReasonCode::ExcludedFromPromotion => {
++            if let Some(ev_reason) = latest_event_reason {
++                format!("excluded from promotion ({}).", ev_reason)
++            } else {
++                "excluded from promotion batch.".to_string()
++            }
++        }
++        ReceiptReasonCode::Rejected => {
++            if let Some(ev_reason) = latest_event_reason {
++                format!("proposal was rejected ({}).", ev_reason)
++            } else {
++                "proposal was rejected during promotion evaluation.".to_string()
++            }
++        }
++        ReceiptReasonCode::MissingPromotionRecord => {
++            "proposal is marked PROMOTED, but no matching promotion record was found.".to_string()
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn test_classify_event_reason_variants() {
++        assert_eq!(
++            classify_event_reason(Some("Superseded by prop_win123")),
++            (
++                KernelEventReasonKind::ConflictSuperseded,
++                Some("prop_win123".to_string())
++            )
++        );
++        assert_eq!(
++            classify_event_reason(Some("spatial_batching_exclusion")),
++            (KernelEventReasonKind::SpatialOverlap, None)
++        );
++        assert_eq!(
++            classify_event_reason(Some("sequential_degradation_overlap")),
++            (KernelEventReasonKind::SpatialOverlap, None)
++        );
++        assert_eq!(
++            classify_event_reason(Some("sequential_degradation_gate_failed")),
++            (KernelEventReasonKind::GateFailed, None)
++        );
++        assert_eq!(
++            classify_event_reason(Some("sequential_degradation_apply_failed: bad hunk")),
++            (KernelEventReasonKind::ApplyFailed, None)
++        );
++        assert_eq!(
++            classify_event_reason(None),
++            (KernelEventReasonKind::None, None)
++        );
++    }
++
++    #[cfg(all(feature = "db-sqlite", not(feature = "db-postgres")))]
++    mod sqlite_integration_tests {
++        use super::*;
++        use chrono::Utc;
++        use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
++        use std::str::FromStr;
++
++        async fn setup_test_pool() -> (sqlx::SqlitePool, std::path::PathBuf) {
++            let db_path = std::env::temp_dir().join(format!(
++                "aether_receipt_test_{}.db",
++                uuid::Uuid::new_v4().simple()
++            ));
++            let db_url = format!("sqlite://{}", db_path.display());
++            let opts = SqliteConnectOptions::from_str(&db_url)
++                .unwrap()
++                .create_if_missing(true)
++                .foreign_keys(true);
++            let pool = SqlitePoolOptions::new()
++                .max_connections(5)
++                .connect_with(opts)
++                .await
++                .unwrap();
++            sqlx::migrate!("../server/migrations")
++                .run(&pool)
++                .await
++                .unwrap();
++            (pool, db_path)
++        }
++
++        async fn insert_repo(
++            pool: &sqlx::SqlitePool,
++            repo_id: &str,
++            head_id: Option<&str>,
++            head_seq: i64,
++        ) {
++            let now = Utc::now();
++            sqlx::query(
++                "INSERT INTO aether_repositories (id, name, description, head_id, head_sequence, created_at, updated_at, max_alternatives_per_conflict, auto_promote) \
++                 VALUES (?, ?, ?, ?, ?, ?, ?, 5, 1)",
++            )
++            .bind(repo_id)
++            .bind(format!("name_{}", repo_id))
++            .bind(Some("test repo"))
++            .bind(head_id)
++            .bind(head_seq)
++            .bind(now)
++            .bind(now)
++            .execute(pool)
++            .await
++            .unwrap();
++        }
++
++        async fn insert_proposal(
++            pool: &sqlx::SqlitePool,
++            prop_id: &str,
++            repo_id: &str,
++            status: &str,
++            conflict_set_id: Option<&str>,
++        ) {
++            let now = Utc::now();
++            let promoted_at = if status == "PROMOTED" {
++                Some(now)
++            } else {
++                None
++            };
++            sqlx::query(
++                "INSERT INTO aether_proposals \
++                 (id, repo_id, agent_id, source, base_head_sequence, change_type, change_content, affected_paths, status, conflict_set_id, submitted_at, promoted_at) \
++                 VALUES (?, ?, 'agent_1', 'manual', 0, 'full_file', 'x = 1', '[\"a.py\"]', ?, ?, ?, ?)",
++            )
++            .bind(prop_id)
++            .bind(repo_id)
++            .bind(status)
++            .bind(conflict_set_id)
++            .bind(now)
++            .bind(promoted_at)
++            .execute(pool)
++            .await
++            .unwrap();
++        }
++
++        #[tokio::test]
++        async fn test_promoted_receipt_current_and_historical_with_batch_gates() {
++            let (pool, db_path) = setup_test_pool().await;
++            let now = Utc::now();
++
++            insert_repo(&pool, "repo_1", Some("head_2"), 2).await;
++            insert_proposal(&pool, "prop_1", "repo_1", "PROMOTED", None).await;
++            insert_proposal(&pool, "prop_2", "repo_1", "PROMOTED", None).await;
++
++            // Snapshot 1 includes batch [prop_1, prop_2]
++            sqlx::query(
++                "INSERT INTO aether_snapshots (id, repo_id, head_sequence, included_proposals, content_hash, created_at, file_count, total_bytes) \
++                 VALUES ('snap_1', 'repo_1', 1, '[\"prop_1\",\"prop_2\"]', 'hash_1', ?, 2, 128)",
++            )
++            .bind(now)
++            .execute(&pool)
++            .await
++            .unwrap();
++
++            // Promotion 1 landed prop_1 & prop_2 at seq 1 (head_1)
++            sqlx::query(
++                "INSERT INTO aether_promotions (id, repo_id, from_head_id, from_head_sequence, to_head_id, to_head_sequence, included_proposals, excluded_proposals, evidence, policy_score, confidence_score, final_score, triggered_by, created_at) \
++                 VALUES ('prom_1', 'repo_1', NULL, 0, 'head_1', 1, '[\"prop_1\",\"prop_2\"]', '[]', '{\"unit_tests\":\"PASS\"}', 1.0, 0.9, 0.9, 'auto', ?)",
++            )
++            .bind(now)
++            .execute(&pool)
++            .await
++            .unwrap();
++
++            sqlx::query(
++                "INSERT INTO aether_heads (id, repo_id, sequence, snapshot_id, promotion_id, created_at, is_canonical) \
++                 VALUES ('head_1', 'repo_1', 1, 'snap_1', 'prom_1', ?, 0)",
++            )
++            .bind(now)
++            .execute(&pool)
++            .await
++            .unwrap();
++
++            // Batch-attributed gate result (proposal_id IS NULL)
++            sqlx::query(
++                "INSERT INTO aether_gate_results (id, repo_id, snapshot_id, proposal_id, gate_name, status, exit_code, stdout, stderr, started_at, completed_at) \
++                 VALUES ('gres_1', 'repo_1', 'snap_1', NULL, 'unit_tests', 'PASS', 0, 'all 12 passed', '', ?, ?)",
++            )
++            .bind(now)
++            .bind(now)
++            .execute(&pool)
++            .await
++            .unwrap();
++
++            let service = ReceiptService::new(pool.clone());
++
++            // Short receipt
++            let short = service
++                .get_receipt("repo_1", "prop_1", false)
++                .await
++                .unwrap()
++                .unwrap();
++            assert!(short.made_it_in);
++            assert_eq!(short.outcome, ReceiptOutcome::Promoted);
++            assert_eq!(short.proposal_status, ProposalStatus::Promoted);
++            assert!(short.reason.is_none());
++            assert!(short.evidence.is_none());
++            assert_eq!(short.evidence_counts.promotions, 1);
++            assert_eq!(short.evidence_counts.gate_results, 1);
++            assert!(short.evidence_counts.has_head);
++            assert!(short.evidence_counts.has_snapshot);
++
++            let rev = short.revision.as_ref().unwrap();
++            assert_eq!(rev.promotion_id, "prom_1");
++            assert_eq!(rev.head_id, "head_1");
++            assert_eq!(rev.head_sequence, 1);
++            assert_eq!(rev.snapshot_id.as_deref(), Some("snap_1"));
++            assert_eq!(rev.content_hash.as_deref(), Some("hash_1"));
++            assert!(!rev.is_current_head); // repo is at head_2 seq 2
++
++            // Full evidence receipt has identical decision + raw stdout
++            let full = service
++                .get_receipt("repo_1", "prop_1", true)
++                .await
++                .unwrap()
++                .unwrap();
++            assert_eq!(short.made_it_in, full.made_it_in);
++            assert_eq!(short.outcome, full.outcome);
++            assert_eq!(short.revision, full.revision);
++            assert_eq!(short.reason, full.reason);
++            assert_eq!(short.evidence_counts, full.evidence_counts);
++            let ev = full.evidence.as_ref().unwrap();
++            assert_eq!(ev.gate_results.len(), 1);
++            assert_eq!(ev.gate_results[0].stdout.as_deref(), Some("all 12 passed"));
++
++            // Dedicated evidence endpoint helper matches full.evidence
++            let ev_only = service
++                .get_evidence("repo_1", "prop_1")
++                .await
++                .unwrap()
++                .unwrap();
++            assert_eq!(ev_only.gate_results.len(), 1);
++            assert_eq!(ev_only.landing_promotion.as_ref().unwrap().id, "prom_1");
++
++            drop(pool);
++            let _ = std::fs::remove_file(&db_path);
++        }
++
++        #[tokio::test]
++        async fn test_non_promoted_lifecycle_reasons_and_uppercase_events() {
++            let (pool, db_path) = setup_test_pool().await;
++            let now = Utc::now();
++
++            insert_repo(&pool, "repo_r", None, 0).await;
++
++            // 1. Pending awaiting promotion
++            insert_proposal(&pool, "prop_wait", "repo_r", "PENDING", None).await;
++
++            // 2. Pending blocked by a persisted failed gate (SQLite policy_score == 0.0 case)
++            insert_proposal(&pool, "prop_pending_fail", "repo_r", "PENDING", None).await;
++            sqlx::query(
++                "INSERT INTO aether_snapshots (id, repo_id, head_sequence, included_proposals, content_hash, created_at, file_count, total_bytes) \
++                 VALUES ('snap_fail', 'repo_r', 1, '[\"prop_pending_fail\"]', 'h_fail', ?, 1, 10)",
++            )
++            .bind(now)
++            .execute(&pool)
++            .await
++            .unwrap();
++            sqlx::query(
++                "INSERT INTO aether_gate_results (id, repo_id, snapshot_id, proposal_id, gate_name, status, exit_code, stdout, stderr, started_at, completed_at) \
++                 VALUES ('gres_fail', 'repo_r', 'snap_fail', 'prop_pending_fail', 'lint', 'FAIL', 2, '', 'unused import', ?, ?)",
++            )
++            .bind(now)
++            .bind(now)
++            .execute(&pool)
++            .await
++            .unwrap();
++
++            // 3. Rejected via apply failure with UPPERCASE metric event (regression test for enum casing)
++            insert_proposal(&pool, "prop_apply_fail", "repo_r", "REJECTED", None).await;
++            sqlx::query(
++                "INSERT INTO aether_system_metric_events (id, repo_id, proposal_id, event_type, event_reason, created_at) \
++                 VALUES ('evt_1', 'repo_r', 'prop_apply_fail', 'STATUS_REJECTED', 'sequential_degradation_apply_failed: hunk mismatch', ?)",
++            )
++            .bind(now)
++            .execute(&pool)
++            .await
++            .unwrap();
++
++            // 4. Superseded by conflict set resolution
++            sqlx::query(
++                "INSERT INTO aether_conflict_sets (id, repo_id, path, region_type, proposal_ids, active_choice_id, resolved, resolved_at, created_at) \
++                 VALUES ('cs_1', 'repo_r', 'a.py', 'text_range', '[\"prop_loser\",\"prop_winner\"]', 'prop_winner', 1, ?, ?)",
++            )
++            .bind(now)
++            .bind(now)
++            .execute(&pool)
++            .await
++            .unwrap();
++            insert_proposal(&pool, "prop_loser", "repo_r", "SUPERSEDED", Some("cs_1")).await;
++            sqlx::query(
++                "INSERT INTO aether_system_metric_events (id, repo_id, proposal_id, event_type, event_reason, created_at) \
++                 VALUES ('evt_2', 'repo_r', 'prop_loser', 'STATUS_SUPERSEDED', 'Superseded by prop_winner', ?)",
++            )
++            .bind(now)
++            .execute(&pool)
++            .await
++            .unwrap();
++
++            // 5. Superseded by newer proposal (no conflict/overlap evidence)
++            insert_proposal(&pool, "prop_newer", "repo_r", "SUPERSEDED", None).await;
++
++            // 6. Quarantined
++            insert_proposal(&pool, "prop_quar", "repo_r", "QUARANTINED", None).await;
++
++            // 7. Defensive integrity case: PROMOTED without matching promotion row
++            insert_proposal(&pool, "prop_orphan_promoted", "repo_r", "PROMOTED", None).await;
++
++            let service = ReceiptService::new(pool.clone());
++
++            // Check 1: AwaitingPromotion
++            let r1 = service
++                .get_receipt("repo_r", "prop_wait", false)
++                .await
++                .unwrap()
++                .unwrap();
++            assert!(!r1.made_it_in);
++            assert_eq!(r1.outcome, ReceiptOutcome::InProgress);
++            assert!(r1.revision.is_none());
++            assert_eq!(
++                r1.reason.as_ref().unwrap().code,
++                ReceiptReasonCode::AwaitingPromotion
++            );
++
++            // Check 2: Pending + GateFailed
++            let r2 = service
++                .get_receipt("repo_r", "prop_pending_fail", false)
++                .await
++                .unwrap()
++                .unwrap();
++            assert!(!r2.made_it_in);
++            assert_eq!(r2.outcome, ReceiptOutcome::InProgress);
++            assert_eq!(
++                r2.reason.as_ref().unwrap().code,
++                ReceiptReasonCode::GateFailed
++            );
++            assert_eq!(r2.reason.as_ref().unwrap().failed_gates, vec!["lint"]);
++            assert!(r2.reason.as_ref().unwrap().summary.contains("exit code 2"));
++
++            // Check 3: Rejected + ApplyFailed + UPPERCASE event decoding
++            let r3 = service
++                .get_receipt("repo_r", "prop_apply_fail", true)
++                .await
++                .unwrap()
++                .unwrap();
++            assert!(!r3.made_it_in);
++            assert_eq!(r3.outcome, ReceiptOutcome::NotPromoted);
++            assert_eq!(
++                r3.reason.as_ref().unwrap().code,
++                ReceiptReasonCode::ApplyFailed
++            );
++            assert_eq!(
++                r3.evidence.as_ref().unwrap().metric_events[0].event_type,
++                "STATUS_REJECTED"
++            );
++
++            // Check 4: SupersededByConflict + winner
++            let r4 = service
++                .get_receipt("repo_r", "prop_loser", false)
++                .await
++                .unwrap()
++                .unwrap();
++            assert!(!r4.made_it_in);
++            assert_eq!(r4.outcome, ReceiptOutcome::NotPromoted);
++            assert_eq!(
++                r4.reason.as_ref().unwrap().code,
++                ReceiptReasonCode::SupersededByConflict
++            );
++            assert_eq!(
++                r4.reason.as_ref().unwrap().superseded_by.as_deref(),
++                Some("prop_winner")
++            );
++            assert_eq!(r4.evidence_counts.conflict_sets, 1);
++            assert_eq!(r4.evidence_counts.metric_events, 1);
++
++            // Check 5: SupersededByNewerProposal
++            let r5 = service
++                .get_receipt("repo_r", "prop_newer", false)
++                .await
++                .unwrap()
++                .unwrap();
++            assert_eq!(
++                r5.reason.as_ref().unwrap().code,
++                ReceiptReasonCode::SupersededByNewerProposal
++            );
++
++            // Check 6: Quarantined
++            let r6 = service
++                .get_receipt("repo_r", "prop_quar", false)
++                .await
++                .unwrap()
++                .unwrap();
++            assert_eq!(
++                r6.reason.as_ref().unwrap().code,
++                ReceiptReasonCode::Quarantined
++            );
++
++            // Check 7: MissingPromotionRecord (never fabricates a revision)
++            let r7 = service
++                .get_receipt("repo_r", "prop_orphan_promoted", false)
++                .await
++                .unwrap()
++                .unwrap();
++            assert!(!r7.made_it_in);
++            assert_eq!(r7.outcome, ReceiptOutcome::NotPromoted);
++            assert!(r7.revision.is_none());
++            assert_eq!(
++                r7.reason.as_ref().unwrap().code,
++                ReceiptReasonCode::MissingPromotionRecord
++            );
++
++            // Check 8: Missing proposal / repo returns None
++            assert!(service
++                .get_receipt("repo_r", "does_not_exist", false)
++                .await
++                .unwrap()
++                .is_none());
++            assert!(service
++                .get_receipt("no_such_repo", "prop_wait", false)
++                .await
++                .unwrap()
++                .is_none());
++
++            drop(pool);
++            let _ = std::fs::remove_file(&db_path);
++        }
++    }
++}
+diff --git a/aether-rs/crates/services/verus/receipt_verify.rs b/aether-rs/crates/services/verus/receipt_verify.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b7ea11fd65cdfcb238914889adc58b614dde6a9
+--- /dev/null
++++ b/aether-rs/crates/services/verus/receipt_verify.rs
+@@ -0,0 +1,1302 @@
++// Formal verification of the Aether Promotion Receipt decision kernel.
++//
++// Verifier invocation (must succeed with zero assumptions/admissions):
++//     verus --no-cheating aether-rs/crates/services/verus/receipt_verify.rs
++//
++// Connection to running code:
++//     Every executable kernel function delimited by `VERUS_SYNC_BEGIN:<name>` /
++//     `VERUS_SYNC_END:<name>` is identical (modulo loop `invariant`/`decreases`
++//     clauses in `VERUS_LOOP_SPEC_BEGIN`..`VERUS_LOOP_SPEC_END`) to the runtime
++//     kernel in `aether-rs/crates/services/src/receipt_core.rs`, checked by
++//     `receipt_core::tests::test_verus_kernel_body_parity`.
++
++use vstd::prelude::*;
++
++verus! {
++
++// ============================================================================
++// 1. Kernel Data Model (Mirror of services::receipt_core)
++// ============================================================================
++
++#[derive(Clone, Copy)]
++pub enum KernelProposalStatus {
++    Ingested,
++    Pending,
++    Evaluating,
++    Promoted,
++    Rejected,
++    Quarantined,
++    Superseded,
++}
++
++#[derive(Clone, Copy)]
++pub enum KernelGateStatus {
++    Pending,
++    Running,
++    Pass,
++    Fail,
++    Skip,
++    Error,
++}
++
++#[derive(Clone, Copy)]
++pub enum KernelEventReasonKind {
++    None,
++    GateFailed,
++    ApplyFailed,
++    SpatialOverlap,
++    ConflictSuperseded,
++    Other,
++}
++
++#[derive(Clone, Copy)]
++pub enum KernelOutcome {
++    Promoted,
++    InProgress,
++    NotPromoted,
++}
++
++#[derive(Clone, Copy)]
++pub enum KernelReasonCode {
++    AwaitingPromotion,
++    GateFailed,
++    ApplyFailed,
++    SupersededByConflict,
++    SupersededByNewerProposal,
++    Quarantined,
++    Rejected,
++    ExcludedFromPromotion,
++    MissingPromotionRecord,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelRevisionRef {
++    pub promotion_id: u64,
++    pub head_id: u64,
++    pub head_sequence: i64,
++    pub is_current_head: bool,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelPromotionRecord {
++    pub promotion_id: u64,
++    pub to_head_id: u64,
++    pub to_head_sequence: i64,
++    pub includes_target: bool,
++    pub excludes_target: bool,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelGateRecord {
++    pub status: KernelGateStatus,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelMetricEvent {
++    pub reason_kind: KernelEventReasonKind,
++    pub winner_proposal_id: Option<u64>,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelConflictSet {
++    pub resolved: bool,
++    pub active_choice_id: Option<u64>,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelProposalContext {
++    pub proposal_id: u64,
++    pub status: KernelProposalStatus,
++    pub repo_head_id: Option<u64>,
++    pub repo_head_sequence: i64,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelEventSignals {
++    pub has_gate_failed_event: bool,
++    pub has_apply_failed_event: bool,
++    pub has_overlap_or_conflict_event: bool,
++    pub superseded_winner_id: Option<u64>,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelReceiptFacts {
++    pub status: KernelProposalStatus,
++    pub landing_revision: Option<KernelRevisionRef>,
++    pub has_failed_gate: bool,
++    pub has_apply_failure: bool,
++    pub has_conflict_or_overlap: bool,
++    pub superseded_by: Option<u64>,
++    pub was_excluded_in_promotion: bool,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelReceiptDecision {
++    pub made_it_in: bool,
++    pub outcome: KernelOutcome,
++    pub revision: Option<KernelRevisionRef>,
++    pub reason_code: Option<KernelReasonCode>,
++    pub superseded_by: Option<u64>,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelEvidenceMeta {
++    pub promotions: usize,
++    pub gate_results: usize,
++    pub metric_events: usize,
++    pub conflict_sets: usize,
++    pub operation_nodes: usize,
++    pub has_head: bool,
++    pub has_snapshot: bool,
++}
++
++#[derive(Clone, Copy)]
++pub struct KernelReceiptView {
++    pub decision: KernelReceiptDecision,
++    pub evidence_available: bool,
++    pub evidence_counts: KernelEvidenceMeta,
++    pub inline_evidence: Option<KernelEvidenceMeta>,
++}
++
++// Abstract repository state and promotion outcome for Theorem T7 (Non-Interference).
++pub struct KernelRepoSnapshot {
++    pub ctx: KernelProposalContext,
++    pub promotions: Ghost<Seq<KernelPromotionRecord>>,
++    pub gates: Ghost<Seq<KernelGateRecord>>,
++    pub events: Ghost<Seq<KernelMetricEvent>>,
++    pub conflicts: Ghost<Seq<KernelConflictSet>>,
++    pub evidence_meta: KernelEvidenceMeta,
++}
++
++pub struct KernelPromotionOutcome {
++    pub promoted_head_id: Option<u64>,
++    pub promoted_sequence: i64,
++    pub promoted_count: usize,
++}
++
++// ============================================================================
++// 2. Mathematical Specification (Spec Functions)
++// ============================================================================
++
++pub open spec fn opt_is_some<T>(o: Option<T>) -> bool {
++    match o {
++        Some(_) => true,
++        None => false,
++    }
++}
++
++pub open spec fn opt_is_none<T>(o: Option<T>) -> bool {
++    match o {
++        Some(_) => false,
++        None => true,
++    }
++}
++
++pub open spec fn spec_is_in_progress(status: KernelProposalStatus) -> bool {
++    match status {
++        KernelProposalStatus::Ingested => true,
++        KernelProposalStatus::Pending => true,
++        KernelProposalStatus::Evaluating => true,
++        KernelProposalStatus::Promoted => false,
++        KernelProposalStatus::Rejected => false,
++        KernelProposalStatus::Quarantined => false,
++        KernelProposalStatus::Superseded => false,
++    }
++}
++
++pub open spec fn spec_is_terminal_non_promoted(status: KernelProposalStatus) -> bool {
++    match status {
++        KernelProposalStatus::Rejected => true,
++        KernelProposalStatus::Quarantined => true,
++        KernelProposalStatus::Superseded => true,
++        KernelProposalStatus::Ingested => false,
++        KernelProposalStatus::Pending => false,
++        KernelProposalStatus::Evaluating => false,
++        KernelProposalStatus::Promoted => false,
++    }
++}
++
++pub open spec fn spec_is_gate_failure(status: KernelGateStatus) -> bool {
++    match status {
++        KernelGateStatus::Fail => true,
++        KernelGateStatus::Error => true,
++        KernelGateStatus::Pending => false,
++        KernelGateStatus::Running => false,
++        KernelGateStatus::Pass => false,
++        KernelGateStatus::Skip => false,
++    }
++}
++
++pub open spec fn spec_is_current_head(
++    repo_head_id: Option<u64>,
++    repo_head_sequence: i64,
++    head_id: u64,
++    head_sequence: i64,
++) -> bool {
++    match repo_head_id {
++        Some(current_id) => current_id == head_id && repo_head_sequence == head_sequence,
++        None => false,
++    }
++}
++
++pub open spec fn spec_no_landing_before(
++    promotions: Seq<KernelPromotionRecord>,
++    bound: int,
++) -> bool {
++    forall|j: int| 0 <= j < bound ==> !(#[trigger] promotions[j]).includes_target
++}
++
++pub open spec fn spec_find_landing_from(
++    promotions: Seq<KernelPromotionRecord>,
++    idx: int,
++) -> Option<int>
++    decreases promotions.len() - idx,
++{
++    if idx < 0 || idx >= promotions.len() {
++        None
++    } else if promotions[idx].includes_target {
++        Some(idx)
++    } else {
++        spec_find_landing_from(promotions, idx + 1)
++    }
++}
++
++pub open spec fn spec_no_exclusion_in(
++    promotions: Seq<KernelPromotionRecord>,
++    lo: int,
++    hi: int,
++) -> bool {
++    forall|j: int| lo <= j < hi ==> !(#[trigger] promotions[j]).excludes_target
++}
++
++pub open spec fn spec_find_last_exclusion(
++    promotions: Seq<KernelPromotionRecord>,
++    n: int,
++) -> Option<int>
++    decreases n,
++{
++    if n <= 0 || n > promotions.len() {
++        None
++    } else if promotions[n - 1].excludes_target {
++        Some(n - 1)
++    } else {
++        spec_find_last_exclusion(promotions, n - 1)
++    }
++}
++
++pub open spec fn spec_count_failed_gates_prefix(
++    gates: Seq<KernelGateRecord>,
++    n: int,
++) -> int
++    decreases n,
++{
++    if n <= 0 || n > gates.len() {
++        0
++    } else {
++        let inc: int = if spec_is_gate_failure(gates[n - 1].status) { 1 } else { 0 };
++        spec_count_failed_gates_prefix(gates, n - 1) + inc
++    }
++}
++
++pub open spec fn spec_has_failed_gate(gates: Seq<KernelGateRecord>) -> bool {
++    exists|j: int| 0 <= j < gates.len() && spec_is_gate_failure((#[trigger] gates[j]).status)
++}
++
++pub open spec fn spec_is_gate_failed_reason(kind: KernelEventReasonKind) -> bool {
++    match kind {
++        KernelEventReasonKind::GateFailed => true,
++        KernelEventReasonKind::None => false,
++        KernelEventReasonKind::ApplyFailed => false,
++        KernelEventReasonKind::SpatialOverlap => false,
++        KernelEventReasonKind::ConflictSuperseded => false,
++        KernelEventReasonKind::Other => false,
++    }
++}
++
++pub open spec fn spec_is_apply_failed_reason(kind: KernelEventReasonKind) -> bool {
++    match kind {
++        KernelEventReasonKind::ApplyFailed => true,
++        KernelEventReasonKind::None => false,
++        KernelEventReasonKind::GateFailed => false,
++        KernelEventReasonKind::SpatialOverlap => false,
++        KernelEventReasonKind::ConflictSuperseded => false,
++        KernelEventReasonKind::Other => false,
++    }
++}
++
++pub open spec fn spec_is_overlap_or_conflict_reason(kind: KernelEventReasonKind) -> bool {
++    match kind {
++        KernelEventReasonKind::SpatialOverlap => true,
++        KernelEventReasonKind::ConflictSuperseded => true,
++        KernelEventReasonKind::None => false,
++        KernelEventReasonKind::GateFailed => false,
++        KernelEventReasonKind::ApplyFailed => false,
++        KernelEventReasonKind::Other => false,
++    }
++}
++
++pub open spec fn spec_event_has_other_winner(ev: KernelMetricEvent, proposal_id: u64) -> bool {
++    match ev.winner_proposal_id {
++        Some(w) => w != proposal_id,
++        None => false,
++    }
++}
++
++pub open spec fn spec_scan_event_signals_prefix(
++    events: Seq<KernelMetricEvent>,
++    proposal_id: u64,
++    n: int,
++) -> KernelEventSignals
++    decreases n,
++{
++    if n <= 0 || n > events.len() {
++        KernelEventSignals {
++            has_gate_failed_event: false,
++            has_apply_failed_event: false,
++            has_overlap_or_conflict_event: false,
++            superseded_winner_id: None,
++        }
++    } else {
++        let prev = spec_scan_event_signals_prefix(events, proposal_id, n - 1);
++        let ev = events[n - 1];
++        let winner = match ev.winner_proposal_id {
++            Some(w) => if w != proposal_id { Some(w) } else { prev.superseded_winner_id },
++            None => prev.superseded_winner_id,
++        };
++        KernelEventSignals {
++            has_gate_failed_event: prev.has_gate_failed_event || spec_is_gate_failed_reason(ev.reason_kind),
++            has_apply_failed_event: prev.has_apply_failed_event || spec_is_apply_failed_reason(ev.reason_kind),
++            has_overlap_or_conflict_event: prev.has_overlap_or_conflict_event
++                || spec_is_overlap_or_conflict_reason(ev.reason_kind),
++            superseded_winner_id: winner,
++        }
++    }
++}
++
++pub open spec fn spec_conflict_has_other_winner(c: KernelConflictSet, proposal_id: u64) -> bool {
++    c.resolved && match c.active_choice_id {
++        Some(w) => w != proposal_id,
++        None => false,
++    }
++}
++
++pub open spec fn spec_find_conflict_winner_from(
++    conflicts: Seq<KernelConflictSet>,
++    proposal_id: u64,
++    idx: int,
++) -> Option<u64>
++    decreases conflicts.len() - idx,
++{
++    if idx < 0 || idx >= conflicts.len() {
++        None
++    } else if conflicts[idx].resolved {
++        match conflicts[idx].active_choice_id {
++            Some(w) => if w != proposal_id {
++                Some(w)
++            } else {
++                spec_find_conflict_winner_from(conflicts, proposal_id, idx + 1)
++            },
++            None => spec_find_conflict_winner_from(conflicts, proposal_id, idx + 1),
++        }
++    } else {
++        spec_find_conflict_winner_from(conflicts, proposal_id, idx + 1)
++    }
++}
++
++pub open spec fn spec_derive_receipt_decision(facts: KernelReceiptFacts) -> KernelReceiptDecision {
++    match facts.status {
++        KernelProposalStatus::Promoted => match facts.landing_revision {
++            Some(rev) => KernelReceiptDecision {
++                made_it_in: true,
++                outcome: KernelOutcome::Promoted,
++                revision: Some(rev),
++                reason_code: None,
++                superseded_by: None,
++            },
++            None => KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::NotPromoted,
++                revision: None,
++                reason_code: Some(KernelReasonCode::MissingPromotionRecord),
++                superseded_by: None,
++            },
++        },
++        KernelProposalStatus::Ingested
++        | KernelProposalStatus::Pending
++        | KernelProposalStatus::Evaluating => {
++            let reason = if facts.has_failed_gate {
++                KernelReasonCode::GateFailed
++            } else if facts.has_apply_failure {
++                KernelReasonCode::ApplyFailed
++            } else if facts.was_excluded_in_promotion {
++                KernelReasonCode::ExcludedFromPromotion
++            } else {
++                KernelReasonCode::AwaitingPromotion
++            };
++            KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::InProgress,
++                revision: None,
++                reason_code: Some(reason),
++                superseded_by: None,
++            }
++        }
++        KernelProposalStatus::Rejected => {
++            let reason = if facts.has_failed_gate {
++                KernelReasonCode::GateFailed
++            } else if facts.has_apply_failure {
++                KernelReasonCode::ApplyFailed
++            } else if facts.was_excluded_in_promotion {
++                KernelReasonCode::ExcludedFromPromotion
++            } else {
++                KernelReasonCode::Rejected
++            };
++            KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::NotPromoted,
++                revision: None,
++                reason_code: Some(reason),
++                superseded_by: None,
++            }
++        }
++        KernelProposalStatus::Superseded => {
++            let reason = if facts.has_conflict_or_overlap {
++                KernelReasonCode::SupersededByConflict
++            } else {
++                KernelReasonCode::SupersededByNewerProposal
++            };
++            KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::NotPromoted,
++                revision: None,
++                reason_code: Some(reason),
++                superseded_by: facts.superseded_by,
++            }
++        }
++        KernelProposalStatus::Quarantined => KernelReceiptDecision {
++            made_it_in: false,
++            outcome: KernelOutcome::NotPromoted,
++            revision: None,
++            reason_code: Some(KernelReasonCode::Quarantined),
++            superseded_by: None,
++        },
++    }
++}
++
++pub open spec fn spec_project_receipt_view(
++    decision: KernelReceiptDecision,
++    evidence_meta: KernelEvidenceMeta,
++    include_evidence: bool,
++) -> KernelReceiptView {
++    KernelReceiptView {
++        decision,
++        evidence_available: true,
++        evidence_counts: evidence_meta,
++        inline_evidence: if include_evidence { Some(evidence_meta) } else { None },
++    }
++}
++
++pub open spec fn spec_build_facts_from_evidence(
++    ctx: KernelProposalContext,
++    promotions: Seq<KernelPromotionRecord>,
++    gates: Seq<KernelGateRecord>,
++    events: Seq<KernelMetricEvent>,
++    conflicts: Seq<KernelConflictSet>,
++) -> KernelReceiptFacts {
++    let landing_revision = match spec_find_landing_from(promotions, 0) {
++        Some(idx) => {
++            let p = promotions[idx];
++            Some(KernelRevisionRef {
++                promotion_id: p.promotion_id,
++                head_id: p.to_head_id,
++                head_sequence: p.to_head_sequence,
++                is_current_head: spec_is_current_head(
++                    ctx.repo_head_id,
++                    ctx.repo_head_sequence,
++                    p.to_head_id,
++                    p.to_head_sequence,
++                ),
++            })
++        }
++        None => None,
++    };
++    let failed_gates = spec_count_failed_gates_prefix(gates, gates.len() as int);
++    let ev_signals = spec_scan_event_signals_prefix(events, ctx.proposal_id, events.len() as int);
++    let conflict_winner = spec_find_conflict_winner_from(conflicts, ctx.proposal_id, 0);
++    let has_conflict_winner = opt_is_some(conflict_winner);
++    let superseded_by = match conflict_winner {
++        Some(w) => Some(w),
++        None => ev_signals.superseded_winner_id,
++    };
++    let was_excluded = opt_is_some(spec_find_last_exclusion(promotions, promotions.len() as int));
++    KernelReceiptFacts {
++        status: ctx.status,
++        landing_revision,
++        has_failed_gate: failed_gates > 0 || ev_signals.has_gate_failed_event,
++        has_apply_failure: ev_signals.has_apply_failed_event,
++        has_conflict_or_overlap: ev_signals.has_overlap_or_conflict_event || has_conflict_winner,
++        superseded_by,
++        was_excluded_in_promotion: was_excluded,
++    }
++}
++
++pub open spec fn spec_build_receipt_from_evidence(
++    ctx: KernelProposalContext,
++    promotions: Seq<KernelPromotionRecord>,
++    gates: Seq<KernelGateRecord>,
++    events: Seq<KernelMetricEvent>,
++    conflicts: Seq<KernelConflictSet>,
++    evidence_meta: KernelEvidenceMeta,
++    include_evidence: bool,
++) -> KernelReceiptView {
++    let facts = spec_build_facts_from_evidence(ctx, promotions, gates, events, conflicts);
++    let decision = spec_derive_receipt_decision(facts);
++    spec_project_receipt_view(decision, evidence_meta, include_evidence)
++}
++
++pub open spec fn spec_query_receipt_pure(
++    state: KernelRepoSnapshot,
++    include_evidence: bool,
++) -> (KernelRepoSnapshot, KernelReceiptView) {
++    let view = spec_build_receipt_from_evidence(
++        state.ctx,
++        state.promotions@,
++        state.gates@,
++        state.events@,
++        state.conflicts@,
++        state.evidence_meta,
++        include_evidence,
++    );
++    (state, view)
++}
++
++// ============================================================================
++// 3. Verified Executable Kernel Functions (Parity-Checked with receipt_core.rs)
++// ============================================================================
++
++pub fn is_in_progress_status(status: KernelProposalStatus) -> (res: bool)
++    ensures
++        res == spec_is_in_progress(status),
++// VERUS_SYNC_BEGIN:is_in_progress_status
++{
++    match status {
++        KernelProposalStatus::Ingested => true,
++        KernelProposalStatus::Pending => true,
++        KernelProposalStatus::Evaluating => true,
++        KernelProposalStatus::Promoted => false,
++        KernelProposalStatus::Rejected => false,
++        KernelProposalStatus::Quarantined => false,
++        KernelProposalStatus::Superseded => false,
++    }
++}
++// VERUS_SYNC_END:is_in_progress_status
++
++pub fn is_gate_failure(status: KernelGateStatus) -> (res: bool)
++    ensures
++        res == spec_is_gate_failure(status),
++// VERUS_SYNC_BEGIN:is_gate_failure
++{
++    match status {
++        KernelGateStatus::Fail => true,
++        KernelGateStatus::Error => true,
++        KernelGateStatus::Pending => false,
++        KernelGateStatus::Running => false,
++        KernelGateStatus::Pass => false,
++        KernelGateStatus::Skip => false,
++    }
++}
++// VERUS_SYNC_END:is_gate_failure
++
++pub fn is_current_head(
++    repo_head_id: Option<u64>,
++    repo_head_sequence: i64,
++    head_id: u64,
++    head_sequence: i64,
++) -> (res: bool)
++    ensures
++        res == spec_is_current_head(repo_head_id, repo_head_sequence, head_id, head_sequence),
++// VERUS_SYNC_BEGIN:is_current_head
++{
++    match repo_head_id {
++        Some(current_id) => current_id == head_id && repo_head_sequence == head_sequence,
++        None => false,
++    }
++}
++// VERUS_SYNC_END:is_current_head
++
++pub fn find_landing_promotion(promotions: &[KernelPromotionRecord]) -> (res: Option<usize>)
++    ensures
++        match res {
++            Some(idx) => {
++                (idx as int) < promotions@.len()
++                && promotions@[idx as int].includes_target
++                && spec_no_landing_before(promotions@, idx as int)
++                && spec_find_landing_from(promotions@, 0) == Some(idx as int)
++            }
++            None => {
++                spec_no_landing_before(promotions@, promotions@.len() as int)
++                && spec_find_landing_from(promotions@, 0) == None
++            }
++        },
++// VERUS_SYNC_BEGIN:find_landing_promotion
++{
++    let mut i: usize = 0;
++    while i < promotions.len()
++        // VERUS_LOOP_SPEC_BEGIN
++        invariant
++            i <= promotions.len(),
++            spec_no_landing_before(promotions@, i as int),
++            spec_find_landing_from(promotions@, 0) == spec_find_landing_from(promotions@, i as int),
++        decreases promotions.len() - i,
++        // VERUS_LOOP_SPEC_END
++    {
++        if promotions[i].includes_target {
++            return Some(i);
++        }
++        i = i + 1;
++    }
++    None
++}
++// VERUS_SYNC_END:find_landing_promotion
++
++pub fn find_excluding_promotion(promotions: &[KernelPromotionRecord]) -> (res: Option<usize>)
++    ensures
++        match res {
++            Some(idx) => {
++                (idx as int) < promotions@.len()
++                && promotions@[idx as int].excludes_target
++                && spec_no_exclusion_in(promotions@, (idx as int) + 1, promotions@.len() as int)
++                && spec_find_last_exclusion(promotions@, promotions@.len() as int) == Some(idx as int)
++            }
++            None => {
++                spec_no_exclusion_in(promotions@, 0, promotions@.len() as int)
++                && spec_find_last_exclusion(promotions@, promotions@.len() as int) == None
++            }
++        },
++// VERUS_SYNC_BEGIN:find_excluding_promotion
++{
++    let mut i: usize = 0;
++    let mut found: Option<usize> = None;
++    while i < promotions.len()
++        // VERUS_LOOP_SPEC_BEGIN
++        invariant
++            i <= promotions.len(),
++            match found {
++                Some(idx) => {
++                    idx < i
++                    && promotions@[idx as int].excludes_target
++                    && spec_no_exclusion_in(promotions@, (idx as int) + 1, i as int)
++                    && spec_find_last_exclusion(promotions@, i as int) == Some(idx as int)
++                }
++                None => {
++                    spec_no_exclusion_in(promotions@, 0, i as int)
++                    && spec_find_last_exclusion(promotions@, i as int) == None
++                }
++            },
++        decreases promotions.len() - i,
++        // VERUS_LOOP_SPEC_END
++    {
++        if promotions[i].excludes_target {
++            found = Some(i);
++        }
++        i = i + 1;
++    }
++    found
++}
++// VERUS_SYNC_END:find_excluding_promotion
++
++pub fn count_failed_gates(gates: &[KernelGateRecord]) -> (count: usize)
++    ensures
++        count as int == spec_count_failed_gates_prefix(gates@, gates@.len() as int),
++        count <= gates.len(),
++        (count > 0) <==> spec_has_failed_gate(gates@),
++// VERUS_SYNC_BEGIN:count_failed_gates
++{
++    let mut i: usize = 0;
++    let mut count: usize = 0;
++    while i < gates.len()
++        // VERUS_LOOP_SPEC_BEGIN
++        invariant
++            i <= gates.len(),
++            count <= i,
++            count as int == spec_count_failed_gates_prefix(gates@, i as int),
++            (count > 0) <==> (exists|j: int| 0 <= j < i && spec_is_gate_failure((#[trigger] gates@[j]).status)),
++        decreases gates.len() - i,
++        // VERUS_LOOP_SPEC_END
++    {
++        if is_gate_failure(gates[i].status) {
++            count = count + 1;
++        }
++        i = i + 1;
++    }
++    count
++}
++// VERUS_SYNC_END:count_failed_gates
++
++pub fn scan_event_signals(
++    events: &[KernelMetricEvent],
++    proposal_id: u64,
++) -> (res: KernelEventSignals)
++    ensures
++        res == spec_scan_event_signals_prefix(events@, proposal_id, events@.len() as int),
++        res.has_gate_failed_event <==> (exists|j: int| 0 <= j < events@.len()
++            && spec_is_gate_failed_reason((#[trigger] events@[j]).reason_kind)),
++        res.has_apply_failed_event <==> (exists|j: int| 0 <= j < events@.len()
++            && spec_is_apply_failed_reason((#[trigger] events@[j]).reason_kind)),
++        res.has_overlap_or_conflict_event <==> (exists|j: int| 0 <= j < events@.len()
++            && spec_is_overlap_or_conflict_reason((#[trigger] events@[j]).reason_kind)),
++        match res.superseded_winner_id {
++            Some(w) => w != proposal_id
++                && (exists|j: int| 0 <= j < events@.len()
++                    && (#[trigger] events@[j]).winner_proposal_id == Some(w)),
++            None => forall|j: int| 0 <= j < events@.len()
++                ==> !spec_event_has_other_winner(#[trigger] events@[j], proposal_id),
++        },
++// VERUS_SYNC_BEGIN:scan_event_signals
++{
++    let mut i: usize = 0;
++    let mut has_gate_failed_event = false;
++    let mut has_apply_failed_event = false;
++    let mut has_overlap_or_conflict_event = false;
++    let mut superseded_winner_id: Option<u64> = None;
++
++    while i < events.len()
++        // VERUS_LOOP_SPEC_BEGIN
++        invariant
++            i <= events.len(),
++            KernelEventSignals {
++                has_gate_failed_event,
++                has_apply_failed_event,
++                has_overlap_or_conflict_event,
++                superseded_winner_id,
++            } == spec_scan_event_signals_prefix(events@, proposal_id, i as int),
++            has_gate_failed_event <==> (exists|j: int| 0 <= j < i
++                && spec_is_gate_failed_reason((#[trigger] events@[j]).reason_kind)),
++            has_apply_failed_event <==> (exists|j: int| 0 <= j < i
++                && spec_is_apply_failed_reason((#[trigger] events@[j]).reason_kind)),
++            has_overlap_or_conflict_event <==> (exists|j: int| 0 <= j < i
++                && spec_is_overlap_or_conflict_reason((#[trigger] events@[j]).reason_kind)),
++            match superseded_winner_id {
++                Some(w) => w != proposal_id
++                    && (exists|j: int| 0 <= j < i
++                        && (#[trigger] events@[j]).winner_proposal_id == Some(w)),
++                None => forall|j: int| 0 <= j < i
++                    ==> !spec_event_has_other_winner(#[trigger] events@[j], proposal_id),
++            },
++        decreases events.len() - i,
++        // VERUS_LOOP_SPEC_END
++    {
++        let ev = events[i];
++        match ev.reason_kind {
++            KernelEventReasonKind::GateFailed => {
++                has_gate_failed_event = true;
++            }
++            KernelEventReasonKind::ApplyFailed => {
++                has_apply_failed_event = true;
++            }
++            KernelEventReasonKind::SpatialOverlap => {
++                has_overlap_or_conflict_event = true;
++            }
++            KernelEventReasonKind::ConflictSuperseded => {
++                has_overlap_or_conflict_event = true;
++            }
++            KernelEventReasonKind::None => {}
++            KernelEventReasonKind::Other => {}
++        }
++        match ev.winner_proposal_id {
++            Some(w) => {
++                if w != proposal_id {
++                    superseded_winner_id = Some(w);
++                }
++            }
++            None => {}
++        }
++        i = i + 1;
++    }
++
++    KernelEventSignals {
++        has_gate_failed_event,
++        has_apply_failed_event,
++        has_overlap_or_conflict_event,
++        superseded_winner_id,
++    }
++}
++// VERUS_SYNC_END:scan_event_signals
++
++pub fn find_conflict_winner(
++    conflicts: &[KernelConflictSet],
++    proposal_id: u64,
++) -> (res: Option<u64>)
++    ensures
++        res == spec_find_conflict_winner_from(conflicts@, proposal_id, 0),
++        match res {
++            Some(w) => w != proposal_id
++                && (exists|j: int| 0 <= j < conflicts@.len()
++                    && (#[trigger] conflicts@[j]).resolved
++                    && conflicts@[j].active_choice_id == Some(w)),
++            None => forall|j: int| 0 <= j < conflicts@.len()
++                ==> !spec_conflict_has_other_winner(#[trigger] conflicts@[j], proposal_id),
++        },
++// VERUS_SYNC_BEGIN:find_conflict_winner
++{
++    let mut i: usize = 0;
++    while i < conflicts.len()
++        // VERUS_LOOP_SPEC_BEGIN
++        invariant
++            i <= conflicts.len(),
++            spec_find_conflict_winner_from(conflicts@, proposal_id, 0)
++                == spec_find_conflict_winner_from(conflicts@, proposal_id, i as int),
++            forall|j: int| 0 <= j < i
++                ==> !spec_conflict_has_other_winner(#[trigger] conflicts@[j], proposal_id),
++        decreases conflicts.len() - i,
++        // VERUS_LOOP_SPEC_END
++    {
++        let c = conflicts[i];
++        if c.resolved {
++            match c.active_choice_id {
++                Some(w) => {
++                    if w != proposal_id {
++                        return Some(w);
++                    }
++                }
++                None => {}
++            }
++        }
++        i = i + 1;
++    }
++    None
++}
++// VERUS_SYNC_END:find_conflict_winner
++
++pub fn derive_receipt_decision(facts: KernelReceiptFacts) -> (res: KernelReceiptDecision)
++    ensures
++        res == spec_derive_receipt_decision(facts),
++// VERUS_SYNC_BEGIN:derive_receipt_decision
++{
++    match facts.status {
++        KernelProposalStatus::Promoted => match facts.landing_revision {
++            Some(rev) => KernelReceiptDecision {
++                made_it_in: true,
++                outcome: KernelOutcome::Promoted,
++                revision: Some(rev),
++                reason_code: None,
++                superseded_by: None,
++            },
++            None => KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::NotPromoted,
++                revision: None,
++                reason_code: Some(KernelReasonCode::MissingPromotionRecord),
++                superseded_by: None,
++            },
++        },
++        KernelProposalStatus::Ingested
++        | KernelProposalStatus::Pending
++        | KernelProposalStatus::Evaluating => {
++            let reason = if facts.has_failed_gate {
++                KernelReasonCode::GateFailed
++            } else if facts.has_apply_failure {
++                KernelReasonCode::ApplyFailed
++            } else if facts.was_excluded_in_promotion {
++                KernelReasonCode::ExcludedFromPromotion
++            } else {
++                KernelReasonCode::AwaitingPromotion
++            };
++            KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::InProgress,
++                revision: None,
++                reason_code: Some(reason),
++                superseded_by: None,
++            }
++        }
++        KernelProposalStatus::Rejected => {
++            let reason = if facts.has_failed_gate {
++                KernelReasonCode::GateFailed
++            } else if facts.has_apply_failure {
++                KernelReasonCode::ApplyFailed
++            } else if facts.was_excluded_in_promotion {
++                KernelReasonCode::ExcludedFromPromotion
++            } else {
++                KernelReasonCode::Rejected
++            };
++            KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::NotPromoted,
++                revision: None,
++                reason_code: Some(reason),
++                superseded_by: None,
++            }
++        }
++        KernelProposalStatus::Superseded => {
++            let reason = if facts.has_conflict_or_overlap {
++                KernelReasonCode::SupersededByConflict
++            } else {
++                KernelReasonCode::SupersededByNewerProposal
++            };
++            KernelReceiptDecision {
++                made_it_in: false,
++                outcome: KernelOutcome::NotPromoted,
++                revision: None,
++                reason_code: Some(reason),
++                superseded_by: facts.superseded_by,
++            }
++        }
++        KernelProposalStatus::Quarantined => KernelReceiptDecision {
++            made_it_in: false,
++            outcome: KernelOutcome::NotPromoted,
++            revision: None,
++            reason_code: Some(KernelReasonCode::Quarantined),
++            superseded_by: None,
++        },
++    }
++}
++// VERUS_SYNC_END:derive_receipt_decision
++
++pub fn project_receipt_view(
++    decision: KernelReceiptDecision,
++    evidence_meta: KernelEvidenceMeta,
++    include_evidence: bool,
++) -> (view: KernelReceiptView)
++    ensures
++        view == spec_project_receipt_view(decision, evidence_meta, include_evidence),
++// VERUS_SYNC_BEGIN:project_receipt_view
++{
++    KernelReceiptView {
++        decision,
++        evidence_available: true,
++        evidence_counts: evidence_meta,
++        inline_evidence: if include_evidence {
++            Some(evidence_meta)
++        } else {
++            None
++        },
++    }
++}
++// VERUS_SYNC_END:project_receipt_view
++
++pub fn derive_receipt_from_evidence(
++    ctx: KernelProposalContext,
++    promotions: &[KernelPromotionRecord],
++    gates: &[KernelGateRecord],
++    events: &[KernelMetricEvent],
++    conflicts: &[KernelConflictSet],
++) -> (decision: KernelReceiptDecision)
++    ensures
++        decision == spec_derive_receipt_decision(spec_build_facts_from_evidence(
++            ctx,
++            promotions@,
++            gates@,
++            events@,
++            conflicts@,
++        )),
++        decision.made_it_in <==> (decision.outcome == KernelOutcome::Promoted),
++        decision.made_it_in <==> opt_is_some(decision.revision),
++        !decision.made_it_in <==> opt_is_some(decision.reason_code),
++        opt_is_some(decision.revision) != opt_is_some(decision.reason_code),
++        decision.superseded_by != Some(ctx.proposal_id),
++        match decision.revision {
++            Some(rev) => {
++                ctx.status == KernelProposalStatus::Promoted
++                && (exists|idx: int| 0 <= idx < promotions@.len()
++                    && (#[trigger] promotions@[idx]).includes_target
++                    && promotions@[idx].promotion_id == rev.promotion_id
++                    && promotions@[idx].to_head_id == rev.head_id
++                    && promotions@[idx].to_head_sequence == rev.head_sequence)
++                && rev.is_current_head == spec_is_current_head(
++                    ctx.repo_head_id,
++                    ctx.repo_head_sequence,
++                    rev.head_id,
++                    rev.head_sequence,
++                )
++            }
++            None => true,
++        },
++// VERUS_SYNC_BEGIN:derive_receipt_from_evidence
++{
++    let landing_idx = find_landing_promotion(promotions);
++    let landing_revision = match landing_idx {
++        Some(idx) => {
++            let p = promotions[idx];
++            let current = is_current_head(
++                ctx.repo_head_id,
++                ctx.repo_head_sequence,
++                p.to_head_id,
++                p.to_head_sequence,
++            );
++            Some(KernelRevisionRef {
++                promotion_id: p.promotion_id,
++                head_id: p.to_head_id,
++                head_sequence: p.to_head_sequence,
++                is_current_head: current,
++            })
++        }
++        None => None,
++    };
++
++    let failed_gate_count = count_failed_gates(gates);
++    let ev_signals = scan_event_signals(events, ctx.proposal_id);
++    let conflict_winner = find_conflict_winner(conflicts, ctx.proposal_id);
++    let (has_conflict_winner, superseded_by) = match conflict_winner {
++        Some(w) => (true, Some(w)),
++        None => (false, ev_signals.superseded_winner_id),
++    };
++    let excluding_idx = find_excluding_promotion(promotions);
++    let was_excluded = match excluding_idx {
++        Some(_) => true,
++        None => false,
++    };
++
++    let facts = KernelReceiptFacts {
++        status: ctx.status,
++        landing_revision,
++        has_failed_gate: failed_gate_count > 0 || ev_signals.has_gate_failed_event,
++        has_apply_failure: ev_signals.has_apply_failed_event,
++        has_conflict_or_overlap: ev_signals.has_overlap_or_conflict_event || has_conflict_winner,
++        superseded_by,
++        was_excluded_in_promotion: was_excluded,
++    };
++
++    derive_receipt_decision(facts)
++}
++// VERUS_SYNC_END:derive_receipt_from_evidence
++
++pub fn build_receipt_from_evidence(
++    ctx: KernelProposalContext,
++    promotions: &[KernelPromotionRecord],
++    gates: &[KernelGateRecord],
++    events: &[KernelMetricEvent],
++    conflicts: &[KernelConflictSet],
++    evidence_meta: KernelEvidenceMeta,
++    include_evidence: bool,
++) -> (view: KernelReceiptView)
++    ensures
++        view == spec_build_receipt_from_evidence(
++            ctx,
++            promotions@,
++            gates@,
++            events@,
++            conflicts@,
++            evidence_meta,
++            include_evidence,
++        ),
++        view.evidence_available,
++        view.evidence_counts == evidence_meta,
++        include_evidence ==> view.inline_evidence == Some(evidence_meta),
++        !include_evidence ==> opt_is_none(view.inline_evidence),
++// VERUS_SYNC_BEGIN:build_receipt_from_evidence
++{
++    let decision = derive_receipt_from_evidence(ctx, promotions, gates, events, conflicts);
++    project_receipt_view(decision, evidence_meta, include_evidence)
++}
++// VERUS_SYNC_END:build_receipt_from_evidence
++
++// ============================================================================
++// 4. Machine-Checked Theorems (T1 - T7)
++// ============================================================================
++
++/// Theorem T1: Answer Completeness & Dichotomy.
++/// Every receipt answers whether the change made it in, and provides EITHER
++/// a reached revision OR a non-promotion reason code — never both, never neither.
++pub proof fn theorem_t1_dichotomy_and_completeness(facts: KernelReceiptFacts)
++    ensures
++        ({
++            let d = spec_derive_receipt_decision(facts);
++            (d.made_it_in <==> (d.outcome == KernelOutcome::Promoted))
++            && (d.made_it_in <==> opt_is_some(d.revision))
++            && (!d.made_it_in <==> opt_is_some(d.reason_code))
++            && (opt_is_some(d.revision) != opt_is_some(d.reason_code))
++        }),
++{}
++
++/// Theorem T2: Revision Soundness (No Fabricated Promotions).
++/// A receipt reports `made_it_in == true` if and only if the proposal status is
++/// `Promoted` AND a matching promotion record exists; the reported revision
++/// fields come directly from that promotion record.
++pub proof fn theorem_t2_revision_soundness(
++    ctx: KernelProposalContext,
++    promotions: Seq<KernelPromotionRecord>,
++    gates: Seq<KernelGateRecord>,
++    events: Seq<KernelMetricEvent>,
++    conflicts: Seq<KernelConflictSet>,
++)
++    ensures
++        ({
++            let facts = spec_build_facts_from_evidence(ctx, promotions, gates, events, conflicts);
++            let d = spec_derive_receipt_decision(facts);
++            let landing = spec_find_landing_from(promotions, 0);
++            (d.made_it_in <==> (ctx.status == KernelProposalStatus::Promoted && opt_is_some(landing)))
++            && (match d.revision {
++                Some(rev) => match landing {
++                    Some(idx) => {
++                        0 <= idx < promotions.len()
++                        && promotions[idx].includes_target
++                        && rev.promotion_id == promotions[idx].promotion_id
++                        && rev.head_id == promotions[idx].to_head_id
++                        && rev.head_sequence == promotions[idx].to_head_sequence
++                        && rev.is_current_head == spec_is_current_head(
++                            ctx.repo_head_id,
++                            ctx.repo_head_sequence,
++                            promotions[idx].to_head_id,
++                            promotions[idx].to_head_sequence,
++                        )
++                    }
++                    None => false,
++                },
++                None => !d.made_it_in,
++            })
++        }),
++{
++    lemma_find_landing_from_sound(promotions, 0);
++}
++
++pub proof fn lemma_find_landing_from_sound(
++    promotions: Seq<KernelPromotionRecord>,
++    idx: int,
++)
++    requires
++        0 <= idx <= promotions.len(),
++    ensures
++        match spec_find_landing_from(promotions, idx) {
++            Some(found) => idx <= found < promotions.len() && promotions[found].includes_target,
++            None => forall|j: int| idx <= j < promotions.len() ==> !(#[trigger] promotions[j]).includes_target,
++        },
++    decreases promotions.len() - idx,
++{
++    if idx < promotions.len() {
++        if !promotions[idx].includes_target {
++            lemma_find_landing_from_sound(promotions, idx + 1);
++        }
++    }
++}
++
++/// Theorem T3: Non-Promotion Reason Soundness & Status-Outcome Alignment.
++/// Every outcome aligns with proposal status, and every reason code implies its
++/// exact supporting evidence precondition.
++pub proof fn theorem_t3_reason_soundness_and_status_alignment(facts: KernelReceiptFacts)
++    ensures
++        ({
++            let d = spec_derive_receipt_decision(facts);
++            (spec_is_in_progress(facts.status) ==> (d.outcome == KernelOutcome::InProgress && !d.made_it_in))
++            && (spec_is_terminal_non_promoted(facts.status) ==> (d.outcome == KernelOutcome::NotPromoted && !d.made_it_in))
++            && ((d.reason_code == Some(KernelReasonCode::GateFailed))
++                ==> (facts.has_failed_gate && (facts.status == KernelProposalStatus::Rejected || spec_is_in_progress(facts.status))))
++            && ((d.reason_code == Some(KernelReasonCode::ApplyFailed))
++                ==> (facts.has_apply_failure && !facts.has_failed_gate
++                    && (facts.status == KernelProposalStatus::Rejected || spec_is_in_progress(facts.status))))
++            && ((d.reason_code == Some(KernelReasonCode::SupersededByConflict))
++                ==> (facts.status == KernelProposalStatus::Superseded && facts.has_conflict_or_overlap))
++            && ((d.reason_code == Some(KernelReasonCode::SupersededByNewerProposal))
++                ==> (facts.status == KernelProposalStatus::Superseded && !facts.has_conflict_or_overlap))
++            && ((d.reason_code == Some(KernelReasonCode::Quarantined))
++                ==> (facts.status == KernelProposalStatus::Quarantined))
++            && ((d.reason_code == Some(KernelReasonCode::MissingPromotionRecord))
++                ==> (facts.status == KernelProposalStatus::Promoted && opt_is_none(facts.landing_revision)))
++            && (opt_is_some(d.superseded_by)
++                ==> (facts.status == KernelProposalStatus::Superseded && d.superseded_by == facts.superseded_by))
++        }),
++{}
++
++/// Theorem T4: Determinism & Evidence-Toggle Invariance.
++/// Asking for a short receipt (`include_evidence = false`) versus full evidence
++/// (`include_evidence = true`) never changes the decision, keeps evidence
++/// counts identical, omits inline evidence in short mode, and preserves full
++/// evidence in full mode.
++pub proof fn theorem_t4_evidence_toggle_invariance(
++    ctx: KernelProposalContext,
++    promotions: Seq<KernelPromotionRecord>,
++    gates: Seq<KernelGateRecord>,
++    events: Seq<KernelMetricEvent>,
++    conflicts: Seq<KernelConflictSet>,
++    evidence_meta: KernelEvidenceMeta,
++)
++    ensures
++        ({
++            let short_v = spec_build_receipt_from_evidence(
++                ctx, promotions, gates, events, conflicts, evidence_meta, false,
++            );
++            let full_v = spec_build_receipt_from_evidence(
++                ctx, promotions, gates, events, conflicts, evidence_meta, true,
++            );
++            short_v.decision == full_v.decision
++            && short_v.evidence_available
++            && full_v.evidence_available
++            && short_v.evidence_counts == evidence_meta
++            && full_v.evidence_counts == evidence_meta
++            && opt_is_none(short_v.inline_evidence)
++            && full_v.inline_evidence == Some(evidence_meta)
++        }),
++{}
++
++/// Theorem T5: Failed-Gate Prefix Count Equivalence with Existential Quantifier.
++pub proof fn theorem_t5_failed_gate_count_iff_exists(
++    gates: Seq<KernelGateRecord>,
++    n: int,
++)
++    requires
++        0 <= n <= gates.len(),
++    ensures
++        spec_count_failed_gates_prefix(gates, n) >= 0,
++        (spec_count_failed_gates_prefix(gates, n) > 0)
++            <==> (exists|j: int| 0 <= j < n && spec_is_gate_failure((#[trigger] gates[j]).status)),
++    decreases n,
++{
++    if n > 0 {
++        theorem_t5_failed_gate_count_iff_exists(gates, n - 1);
++        if spec_is_gate_failure(gates[n - 1].status) {
++            assert(0 <= n - 1 < n && spec_is_gate_failure(gates[n - 1].status));
++        }
++    }
++}
++
++/// Theorem T6: End-to-End Composition Preservation.
++/// The composed evidence-to-view specification satisfies T1, T2, T3, and T4 simultaneously.
++pub proof fn theorem_t6_end_to_end_composition(
++    ctx: KernelProposalContext,
++    promotions: Seq<KernelPromotionRecord>,
++    gates: Seq<KernelGateRecord>,
++    events: Seq<KernelMetricEvent>,
++    conflicts: Seq<KernelConflictSet>,
++    evidence_meta: KernelEvidenceMeta,
++    include_evidence: bool,
++)
++    ensures
++        ({
++            let v = spec_build_receipt_from_evidence(
++                ctx, promotions, gates, events, conflicts, evidence_meta, include_evidence,
++            );
++            let d = v.decision;
++            (d.made_it_in <==> (d.outcome == KernelOutcome::Promoted))
++            && (d.made_it_in <==> opt_is_some(d.revision))
++            && (!d.made_it_in <==> opt_is_some(d.reason_code))
++            && (opt_is_some(d.revision) != opt_is_some(d.reason_code))
++            && (d.made_it_in ==> ctx.status == KernelProposalStatus::Promoted)
++            && v.evidence_available
++            && v.evidence_counts == evidence_meta
++            && (include_evidence <==> opt_is_some(v.inline_evidence))
++        }),
++{
++    let facts = spec_build_facts_from_evidence(ctx, promotions, gates, events, conflicts);
++    theorem_t1_dichotomy_and_completeness(facts);
++    theorem_t2_revision_soundness(ctx, promotions, gates, events, conflicts);
++    theorem_t3_reason_soundness_and_status_alignment(facts);
++    theorem_t4_evidence_toggle_invariance(ctx, promotions, gates, events, conflicts, evidence_meta);
++}
++
++/// Theorem T7: Read-Only Non-Interference (Never Change What Gets Promoted).
++/// Querying a receipt leaves the repository state identical, so any promotion
++/// policy function evaluates identically before and after receipt queries.
++pub proof fn theorem_t7_read_only_non_interference(
++    state: KernelRepoSnapshot,
++    include_evidence: bool,
++    promotion_policy: spec_fn(KernelRepoSnapshot) -> KernelPromotionOutcome,
++)
++    ensures
++        spec_query_receipt_pure(state, include_evidence).0 == state,
++        promotion_policy(spec_query_receipt_pure(state, include_evidence).0)
++            == promotion_policy(state),
++{}
++
++fn main() {}
++
++} // verus!

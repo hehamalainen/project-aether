@@ -1,0 +1,64 @@
+[
+  {
+    "arm": "codex-conventional",
+    "client": "reference",
+    "file": "codex-conventional-reference.json.gz",
+    "status": "ok",
+    "sha256": "e5b1474d68d3c0371761b20cfb90654151918978ec39f3e5e372f50c9f40eb84"
+  },
+  {
+    "arm": "codex-conventional",
+    "client": "candidate",
+    "file": "codex-conventional-candidate.json.gz",
+    "status": "ok",
+    "sha256": "a991ab0a8c2554ea7e8c3518b5a3bedfdc01180776b3106084c6625fa5d73486"
+  },
+  {
+    "arm": "codex-verified",
+    "client": "reference",
+    "file": "codex-verified-reference.json.gz",
+    "status": "ok",
+    "sha256": "62e185d8988582fc1a437600d2e499238014737b4f9d8c6dfbfc62f32acecdd2"
+  },
+  {
+    "arm": "codex-verified",
+    "client": "candidate",
+    "file": "codex-verified-candidate.json.gz",
+    "status": "ok",
+    "sha256": "2432c529f1787cdf74044e4f924b56b4a0f165408c2724a70b025a06c1e18975"
+  },
+  {
+    "arm": "google-conventional",
+    "client": "reference",
+    "file": "google-conventional-reference.json.gz",
+    "status": "ok",
+    "sha256": "b2f746e16d24aae27d519c2739d0b844e047da11149f6849a50475aeda1be77c"
+  },
+  {
+    "arm": "google-conventional",
+    "client": "candidate",
+    "file": "google-conventional-candidate.json.gz",
+    "status": "ok",
+    "sha256": "d041b6fa14a0a41a30796df8814c8deb754845ca0bf91bd66f9dad0ef5b8d3cd",
+    "original_sha256": "b4cbfe5d421309232bbed4de961b4f3c71c0774624614f7c89834c7f4d75ff3d",
+    "snapshot_roots_replaced": 68,
+    "replacement_uri": "fixture://lab/"
+  },
+  {
+    "arm": "google-verified",
+    "client": "reference",
+    "file": "google-verified-reference.json.gz",
+    "status": "ok",
+    "sha256": "99e0f2b8898985683f6fa1a9c50fd303662ef31541f46fcc8614af1fb6bca316"
+  },
+  {
+    "arm": "google-verified",
+    "client": "candidate",
+    "file": "google-verified-candidate.json.gz",
+    "status": "ok",
+    "sha256": "2fd68f634f4151621870ca3bad1f92207d4f35d0036908027cfe3fe5c7986da3",
+    "original_sha256": "a387ed00f8cecfb262c677a8195807a8881916ac008c768b8f3960182b98c7da",
+    "snapshot_roots_replaced": 68,
+    "replacement_uri": "fixture://lab/"
+  }
+]
