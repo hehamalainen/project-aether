@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Aether · Can a verified receipt miss the point?</title>
+<style>
+:root{color-scheme:light dark;--paper:#f6f5f0;--ink:#172a2c;--soft:#516367;--line:#cbd1cb;--surface:#fff;--a:#1c6093;--b:#006957;--warn:#994113;--pale:#e7eee8;--accent:#bc5429}
+@media(prefers-color-scheme:dark){:root{--paper:#101b1c;--ink:#e7f2ef;--soft:#b0c1bf;--line:#394f4c;--surface:#192728;--a:#8dcbff;--b:#82e2c6;--warn:#ffae7e;--pale:#203633;--accent:#f29868}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.53 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1120px;padding:24px clamp(16px,4vw,48px) 42px;margin:auto}header,footer,.row{display:flex;align-items:center;gap:12px;justify-content:space-between;flex-wrap:wrap}
+header{padding-bottom:18px;border-bottom:1px solid var(--ink)}.kicker,small,dt,footer{font:500 12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.055em;text-transform:uppercase}header b{font-size:19px;letter-spacing:.24em}header b:before{display:inline-block;content:"";width:12px;height:12px;border:3px solid var(--b);margin-right:12px;border-radius:50%;vertical-align:-1px}
+h1,h2,h3,p{margin:0}h1{font:normal clamp(35px,5.5vw,63px)/1.07 Georgia,serif;letter-spacing:-.043em;max-width:920px;margin:32px 0 16px}h2{font-size:clamp(22px,3vw,30px);letter-spacing:-.035em;line-height:1.2}h3{font-size:19px;line-height:1.2}p{max-width:78ch}.deck,.caption,footer,small{color:var(--soft)}.deck{font-size:18px}
+blockquote{background:var(--pale);border-left:3px solid var(--b);padding:17px 22px;margin:24px 0 36px}blockquote p{margin-top:5px;font:normal 20px/1.46 Georgia,serif;max-width:none}section{margin-top:36px;border-top:1px solid var(--line);padding-top:23px}
+.kicker{color:var(--b);display:block;margin:0 0 9px}.caption{font-size:14px;margin:9px 0 12px}fieldset{border:0;padding:0;display:flex;flex-wrap:wrap;gap:4px;margin:0}button,select{background:var(--surface);color:var(--ink);font:inherit;min-height:43px;border:1px solid var(--line);border-radius:7px;padding:8px 13px;cursor:pointer}button[aria-pressed=true]{color:var(--paper);background:var(--ink);border-color:var(--ink)}button:hover,select:hover{border-color:var(--ink)}:focus-visible{outline:3px solid var(--accent);outline-offset:3px}label{color:var(--soft);font-size:13px;font-weight:600;display:grid;gap:4px}select{font-size:16px;font-weight:400;width:100%;max-width:100%}.filters{display:grid;gap:12px;grid-template-columns:2fr 1fr 1fr;margin:18px 0 12px}.filters label{min-width:0}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:18px}.panel{padding:20px;background:var(--surface);border:1px solid var(--line);border-radius:9px;border-top:3px solid var(--series);min-width:0}.panel h3{color:var(--series)}.panel:first-child{--series:var(--a)}.panel:last-child{--series:var(--b)}.evidence{margin:16px 0;font-weight:600;font-size:17px;min-height:50px;overflow-wrap:anywhere;line-height:1.46}dl{margin:0}dl>div{display:flex;gap:10px;justify-content:space-between;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}dt{color:var(--soft);font-size:11px}dd{font-weight:500;max-width:64%;text-align:right;margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}strong,td{font-variant-numeric:tabular-nums}.risk{color:var(--warn)}.still{color:var(--b)}details{border-top:1px solid var(--line);padding:11px 0 0}summary{cursor:pointer;color:var(--soft);font-weight:500}code,pre{font:13px/1.6 ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;white-space:pre-wrap}pre{padding:14px;margin-bottom:0;background:var(--paper);border-radius:5px}table{width:100%;border-collapse:collapse;font-size:15px;margin-top:14px}th,td{text-align:right;border-bottom:1px solid var(--line);padding:11px 6px}th{text-align:right;font-size:13px;font-weight:500;color:var(--soft)}th:first-child,td:first-child{text-align:left;padding-left:0}td:last-child,th:last-child{padding-right:0}.selected{background:var(--pale)}.inside{padding:16px 0 0;margin-top:12px}footer{margin-top:42px;padding-top:18px;border-top:1px solid var(--ink);text-transform:none;letter-spacing:normal}.pinned{display:flex;align-items:center;gap:7px}.pinned:before{content:"";height:7px;width:7px;border-radius:50%;background:var(--b)}[hidden]{display:none!important}
+@media(max-width:680px){main{padding-top:18px}.pair{grid-template-columns:minmax(0,1fr)}.filters{grid-template-columns:repeat(2,minmax(0,1fr))}.filters label,select,fieldset{min-width:0;max-width:100%}footer code{overflow-wrap:anywhere}dl>div{flex-wrap:wrap}.filters label:first-child{grid-column:span 2}.evidence{min-height:0}header{gap:4px}header b{font-size:17px}.panel{padding:15px}table{font-size:13px}th,td{padding:9px 3px}blockquote{padding:14px 16px}blockquote p{font-size:18px}button{font-size:15px}footer{align-items:flex-start}}
+</style>
+</head>
+<body>
+<main>
+<header><b>AETHER</b><span class="kicker" style="margin:0">Experiment · Promotion receipts</span><small class="pinned" id="revision"></small></header>
+<h1>Can verified code still miss the point?</h1>
+<p class="deck">An agent asked why a change didn’t land. The first receipt could give the right status and still leave the question unanswered.</p>
+<blockquote><small>One human-approved request</small><p id="intent"></p></blockquote>
+<div class="row"><h2>Read the two answers</h2><fieldset id="rounds" aria-label="Development stage"><button type="button" aria-pressed="true" id="before">First integration</button><button type="button" aria-pressed="false" id="after">After repair</button></fieldset></div>
+<p class="caption">Both paths used Codex and Google authors. An independent Codex agent integrated each pair. The two builds ran on separate repositories with the same scripted changes.</p>
+<div class="filters">
+<label>Question<select id="case"></select></label>
+<label>Promotion path<select id="profile"><option value="scalar">Scalar</option><option value="crdt">CRDT</option></select></label>
+<label>Repetition<select id="repeat"><option>1</option><option>2</option><option>3</option></select></label>
+</div>
+<div aria-live="polite">
+<div class="pair" id="responses"></div>
+<p class="caption" id="context"></p>
+<section><span class="kicker">All 66 existing-proposal lookups</span><h2>How much did the agent have to read?</h2>
+<p class="caption">Each column pairs the receipt with the existing list endpoints on the same repository state. The local filter keeps only the facts recovered from the lists.</p>
+<table><thead><tr><th>Observation</th><th>Reviewed</th><th>Verified</th></tr></thead><tbody id="metrics"></tbody></table>
+<p class="caption">Response bodies in o200k_base tokens. Asking for full evidence costs extra. Twelve unknown or foreign lookups and one long-history query are separate. These counts exclude model generation, review and billing.</p>
+</section>
+<section><span class="kicker">Proof boundary</span><h2 id="proof-title"></h2><p id="proof" class="caption"></p>
+<details class="inside"><summary>Which faults escaped the first 68 Rust tests?</summary>
+<p class="caption">The same first integration and eight hand-picked code changes were run through the Rust tests and Verus. Each fault was designed to challenge a specific proof. This comparison does not measure reviewer performance.</p>
+<table><thead><tr><th>Deliberate change</th><th>Rust tests</th><th>Verus</th></tr></thead><tbody id="faults"></tbody></table>
+</details>
+</section>
+</div>
+<footer><span>Git replay · Python 3.11+</span><code>python3 -B experiments/intent-receipts/verify.py</code></footer>
+</main>
+<script type="application/json" id="data">__RECEIPT_DATA__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const source=JSON.parse($("data").textContent);
+const titles={gate:"Why did the gate block it?",older:"Which revision did I reach?",after_retry:"Did a retry undo my change?",lower:"Who lost the overlapping edit?",higher:"Who won the overlapping edit?",pending:"Has it been evaluated?",superseded:"Did another edit replace mine?",old:"What happened to the old edit?",new:"Did the replacement land?",left:"Did the first disjoint edit land?",right:"Did the second disjoint edit land?",unknown:"Does this proposal exist?",foreign:"Is it in another repository?",beyond_window:"Can I find revision 1 after 101?"};
+let repaired=false;
+const fmt=v=>typeof v==="number"?v.toLocaleString("en-US"):v;
+function el(tag,text,style){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(style)node.className=style;return node;}
+function row(table,cells,style){const tr=el("tr",undefined,style);for(const item of cells)tr.append(el("td",fmt(item)));table.append(tr);}
+function line(list,key,value,style){const div=el("div");div.append(el("dt",key),el("dd",value,style));list.append(div);}
+function panel(title,x){
+ const p=el("article",undefined,"panel"),details=el("details"),list=el("dl");
+ const r=x.http===200?JSON.parse(x.response):{};
+ const id=r.revision?r.revision.head_sequence??r.revision.sequence:null;
+ const explanation=r.reason?(r.reason.summary||r.reason):null;
+ p.append(el("h3",title),el("p",x.http===404?"No matching proposal in this repository.":(explanation||("Reached revision "+id+".")),"evidence"));
+ line(list,"Database",x.status===null?"No matching row":x.status+" · head "+x.head);
+ line(list,"Recorded inclusion",x.sequence===null?"None":"Revision "+x.sequence);
+ if($("case").value==="gate")line(list,"Failed gate evidence",x.gate.length?x.gate[0].gate_name+" · exit "+x.gate[0].exit_code:"Missing",x.gate.length?"still":"risk");
+ line(list,"Body tokens",fmt(x.cost)+" receipt / "+fmt(x.lists)+" lists");
+ line(list,"Evidence lookup","HTTP "+x.full_status+" · "+fmt(x.evidence)+" tokens");
+ details.append(el("summary","Inspect the recorded HTTP reply"),el("pre","GET "+x.request+"\nHTTP "+x.http+"\n\n"+(x.response||"[empty body]")));
+ p.append(list,details);return p;
+}
+function draw(){
+ const deep=$("case").value==="beyond_window";
+ $("profile").disabled=deep;$("repeat").disabled=deep;
+ const key=(deep?"scalar/0":$("profile").value+"/"+$("repeat").value)+"/"+$("case").value;
+ const paths=repaired?["review-repair","formal-repair"]:["reviewed","resolved"];
+ const groups=paths.map(n=>source.cases[n]);
+ $("responses").replaceChildren(...groups.map((g,i)=>panel(i?"Proof + tests":"Review + tests",g.data[key])));
+ $("context").textContent=deep?"Separate scalar history probe. The public lists contain only the latest 100 promotions.":"Each answer is paired with an independent database observation. All examples are stored locally.";
+ $("before").setAttribute("aria-pressed",String(!repaired));$("after").setAttribute("aria-pressed",String(repaired));
+ $("metrics").replaceChildren();
+ for(const [label,fn] of [["Gate explanations",g=>g.explain+" / 6"],["Failed gate records",g=>g.gates+" / 6"],["Matched decisions",g=>g.match?"Yes":"No"],["Lists",g=>g.cost.list_tokens],["Receipt",g=>g.cost.receipt_tokens],["Local filter",g=>g.cost.filtered_list_tokens],["Reduction vs lists",g=>g.pct===null?"Unavailable":g.pct.toFixed(2)+"%"]])row($("metrics"),[label,...groups.map(fn)],label==="Receipt"?"selected":"");
+ const proof=groups[1].proof;
+ $("proof-title").textContent=proof.verus.verified+" verified · "+proof.candidate_files+" files · revision "+proof.revision;
+ $("proof").textContent="Aether promoted the sealed candidate to "+proof.head+" after checking the Rust decision functions over decoded records. SQL, storage durability and interpretation of the English remain outside the proof. "+(repaired?"The agents saw the earlier failure. The separate diagnostic write can still fail after a decision.":"The query had no stored record of the failed evaluations. Both integrations missed this.");
+}
+$("revision").textContent=source.base.slice(0,10);
+$("intent").textContent=source.intent;
+$("after").hidden=!source.cases["formal-repair"];
+for(const [k,v] of Object.entries(titles))$("case").append(new Option(v,k));
+for(const [key,b] of [["before",false],["after",true]])$(key).onclick=()=>{repaired=b;draw();};
+for(const id of ["case","profile","repeat"])$(id).onchange=draw;
+for(const edit of source.edits)row($("faults"),[edit.change,edit.failed.length?"Caught":"Missed",edit.verus_errors?"Caught":"Missed"],edit.failed.length?"":"selected");
+draw();
+</script>
+</body>
+</html>

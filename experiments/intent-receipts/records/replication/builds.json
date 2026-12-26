@@ -1,0 +1,166 @@
+{
+  "baseline": {
+    "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+    "name": "baseline",
+    "pg": {
+      "exit": 0
+    },
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+    "server_sha256": "591f5bf3fd8bc9623848ac62211f13c2ad5cadcc062366758ca2120988df7e67",
+    "sqlite": {
+      "exit": 0
+    },
+    "tests": {
+      "exit": 0,
+      "failed": 0,
+      "ignored": 0,
+      "passed": 0
+    }
+  },
+  "codex-conventional": {
+    "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+    "name": "codex-conventional",
+    "patch_sha256": "d8b55bfb328b61044adcb3b46c3a8302838f0546d202b36a5cbf9dc4194c0653",
+    "pg": {
+      "exit": 0
+    },
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+    "same_binary_as_primary": true,
+    "server_sha256": "0b11422972adb3df9b9125610790575c07e2b80a42e2161e78adc70a109f2c94",
+    "sqlite": {
+      "exit": 0
+    },
+    "tests": {
+      "exit": 0,
+      "failed": 0,
+      "ignored": 0,
+      "passed": 2
+    }
+  },
+  "codex-verified": {
+    "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+    "name": "codex-verified",
+    "patch_sha256": "62ed3b652a0bfe12e49ed8808be020f5070c1a9648c5bdf3fec87792c9ce52aa",
+    "pg": {
+      "exit": 0
+    },
+    "proof": {
+      "errors": 0,
+      "exit": 0,
+      "is-verifying-entire-crate": true,
+      "success": true,
+      "verified": 2
+    },
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+    "same_binary_as_primary": true,
+    "server_sha256": "7e34e81a99b394d11ccbea381f3da51f5d255205fd2de31a74ab3f5fb9b6a348",
+    "sqlite": {
+      "exit": 0
+    },
+    "tests": {
+      "exit": 0,
+      "failed": 0,
+      "ignored": 0,
+      "passed": 3
+    }
+  },
+  "formal-repair": {
+    "cli_sha256": "6ec81a2f097901cc49b112b37356d6bc3856cefc38571459df0b5880fe1dfd30",
+    "patch_sha256": "ba40fa0792a22d0d0312d86c1f65e556b6bad2b1cc4b724d0ad181e6a9be99b5",
+    "same_binary_as_primary": true,
+    "server_sha256": "8dca0ad1a11fccb3fde660e7c0d29153f5568f25f5a07ebe64073fa52cc15ba5"
+  },
+  "google-conventional": {
+    "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+    "name": "google-conventional",
+    "patch_sha256": "5f9748d38d9b4871bf464ea768f51a9bf67c617be5c88ed27c708313150391a8",
+    "pg": {
+      "exit": 0
+    },
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+    "same_binary_as_primary": true,
+    "server_sha256": "b904c0bdd87020756d61c8ae23c8bf5aa128f748fbe7ad19ea6b6ca458fee6e1",
+    "sqlite": {
+      "exit": 0
+    },
+    "tests": {
+      "exit": 101,
+      "failed": 1,
+      "ignored": 0,
+      "passed": 6
+    }
+  },
+  "google-verified": {
+    "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+    "name": "google-verified",
+    "patch_sha256": "1ee616fd5c77d5acb1e6e5c2dbfd6b0c701e96cfb03d145b0a18587d71e599dc",
+    "pg": {
+      "exit": 0
+    },
+    "proof": {
+      "errors": 0,
+      "exit": 1,
+      "is-verifying-entire-crate": true,
+      "success": false,
+      "verified": 0
+    },
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+    "same_binary_as_primary": true,
+    "server_sha256": "3417a560030e4c10f52d8141eec93a83f881ed6211446b478ae6363ad8ec09d0",
+    "sqlite": {
+      "exit": 0
+    },
+    "tests": {
+      "exit": 0,
+      "failed": 0,
+      "ignored": 0,
+      "passed": 9
+    }
+  },
+  "resolved": {
+    "cli_sha256": "6ec81a2f097901cc49b112b37356d6bc3856cefc38571459df0b5880fe1dfd30",
+    "patch_sha256": "22e43c3920535681b929e23fb1e2a79e7d6a9dc97af7eef17635b073f8511cf8",
+    "same_binary_as_primary": true,
+    "server_sha256": "7841b97352ae997862b1c063de963abe073c4871457ab9ac4be221cb3a888634"
+  },
+  "review-repair": {
+    "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+    "name": "review-repair",
+    "patch_sha256": "10768b8c739ef8e73099f5074d93e1393388a7487759d94a3ccc4f4c8a08ca7a",
+    "pg": {
+      "exit": 0
+    },
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+    "same_binary_as_primary": true,
+    "server_sha256": "8afa4077e22ba35ed50e03bc9ae0cdff0175721ec3ca64ac70517e9c6c77ac0d",
+    "sqlite": {
+      "exit": 0
+    },
+    "tests": {
+      "exit": 0,
+      "failed": 0,
+      "ignored": 0,
+      "passed": 9
+    }
+  },
+  "reviewed": {
+    "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+    "name": "reviewed",
+    "patch_sha256": "0423a1e17c77dd05ffbdd0aee4769bf0fcce20a12fa54096fdf9c15f241c524b",
+    "pg": {
+      "exit": 0
+    },
+    "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+    "same_binary_as_primary": true,
+    "server_sha256": "9cdcee449188763efef015e4e7f353800470ff65d63b3d201be2b5824878c5e0",
+    "sqlite": {
+      "exit": 0
+    },
+    "tests": {
+      "exit": 0,
+      "failed": 0,
+      "ignored": 0,
+      "passed": 4
+    }
+  }
+}

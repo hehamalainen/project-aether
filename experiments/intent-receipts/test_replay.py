@@ -9,11 +9,13 @@ from transcript import KIT, restore, summary
 
 
 class ArchivedReceipt(unittest.TestCase):
+    arm = "resolved"
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.run_dir = Path(folder.name).resolve() / "run"
-        self.original = restore(KIT / "records/promotions/resolved", self.run_dir)
+        self.original = restore(KIT / "records/promotions" / self.arm, self.run_dir)
         self.audit = self.run_dir / "audit" / self.original["snapshot"]
 
     def reject_change(self, path, transform):
@@ -58,6 +60,10 @@ class ArchivedReceipt(unittest.TestCase):
         del original["func-details"][required[-1]]
         with self.assertRaises(ValueError):
             check_report(original, required)
+
+
+class RepairedReceipt(ArchivedReceipt):
+    arm = "formal-repair"
 
 
 if __name__ == "__main__":

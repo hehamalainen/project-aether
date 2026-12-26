@@ -1,0 +1,36 @@
+[
+  {
+    "arm": "review-repair",
+    "client": "reference",
+    "file": "review-repair-reference.json.gz",
+    "status": "ok",
+    "sha256": "001f65098f42c047f86c5cd222f581c8486830dd387ecfe60f20a3dabc5c900b"
+  },
+  {
+    "arm": "review-repair",
+    "client": "candidate",
+    "file": "review-repair-candidate.json.gz",
+    "status": "ok",
+    "sha256": "333d5b6a4a055c047bfbea5153509483102d6fa53e6b6e4021c699bd7ac304e0",
+    "original_sha256": "c0ed6eacf5326c06d58e84bba6b7d2b7b7a8e2290be81366119da2316cd710fd",
+    "snapshot_roots_replaced": 34,
+    "replacement_uri": "fixture://lab/"
+  },
+  {
+    "arm": "formal-repair",
+    "client": "reference",
+    "file": "formal-repair-reference.json.gz",
+    "status": "ok",
+    "sha256": "e04490923492000822164ff9a6cd6da30fa79518e5dd77792d12e3e132b7726b"
+  },
+  {
+    "arm": "formal-repair",
+    "client": "candidate",
+    "file": "formal-repair-candidate.json.gz",
+    "status": "ok",
+    "sha256": "b2b8e39142a88c4ff644017e4c91be32aeb39541ad4466990029a714e458fad6",
+    "original_sha256": "950da13f5300f7d0fe93cbf43e1f364ba4d6bd180f32caf288c33767f105c9d6",
+    "snapshot_roots_replaced": 86,
+    "replacement_uri": "fixture://lab/"
+  }
+]

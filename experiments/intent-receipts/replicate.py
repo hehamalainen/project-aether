@@ -11,6 +11,7 @@ import subprocess as sp
 import sys
 
 from rebuild import ARMS, KIT, REPO
+from compare_run import compare
 
 PY = [sys.executable, "-B"]
 M = KIT / "measurement"
@@ -106,6 +107,7 @@ def main():
                   "denial records", value["retained_with_stderr"], "/18",
                   "cross-subject diagnostics", value["foreign_gate_visible"])
     print("Inspect all observations, including failed drafts and remaining gaps, in", out)
+    compare(out, set(binaries) - {"baseline"})
     if not same:
         raise SystemExit("Observed a change in promotion outcomes")
 

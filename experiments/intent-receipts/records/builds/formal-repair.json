@@ -1,0 +1,30 @@
+{
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "name": "formal-repair",
+  "patch_sha256": "ba40fa0792a22d0d0312d86c1f65e556b6bad2b1cc4b724d0ad181e6a9be99b5",
+  "pg": {
+    "exit": 0
+  },
+  "reconstructed_server_sha256": "4723e168003e0f9d68c19471aacef2499e3efa523cd558f55a0f8d57818bd83b",
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+  "server_sha256": "8dca0ad1a11fccb3fde660e7c0d29153f5568f25f5a07ebe64073fa52cc15ba5",
+  "sqlite": {
+    "exit": 0
+  },
+  "sqlite_sha256": "1fec482267b518c95cbea784de99664e15de86916e593b96eb5a182b405f8a05",
+  "test_log_sha256": "a66a30dc32857161e735a701f26eb1ab1988e646956f89a23c3c618fd2211eb4",
+  "test_names_and_outcomes": [
+    "tests::receipt_text_reports_revision_or_reason_and_keeps_evidence_opt_in ... ok",
+    "tests::receipt_url_escapes_ids_and_requests_evidence_explicitly ... ok",
+    "receipt_http_tests::failed_attempts::mixed_fallback_preserves_winner_even_if_archive_rolls_back ... ok",
+    "receipt_http_tests::failed_attempts::optional_failure_does_not_create_a_rejected_attempt ... ok",
+    "receipt_http_tests::failed_attempts::pending_failure_survives_reopen_and_successful_retry ... ok",
+    "receipt_http_tests::promotion_conflict_and_receipt_round_trip ... ok"
+  ],
+  "tests": {
+    "exit": 0,
+    "failed": 0,
+    "ignored": 0,
+    "passed": 6
+  }
+}

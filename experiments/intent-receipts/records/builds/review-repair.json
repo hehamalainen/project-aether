@@ -1,0 +1,32 @@
+{
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "name": "review-repair",
+  "patch_sha256": "10768b8c739ef8e73099f5074d93e1393388a7487759d94a3ccc4f4c8a08ca7a",
+  "pg": {
+    "exit": 0
+  },
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+  "server_sha256": "8afa4077e22ba35ed50e03bc9ae0cdff0175721ec3ca64ac70517e9c6c77ac0d",
+  "sqlite": {
+    "exit": 0
+  },
+  "sqlite_sha256": "9ee40fd212dad5fcd9cecddf203cbd0e6b5096f38fbac3a34c8f57e2cacabbac",
+  "test_log_sha256": "86e251425525881e36552f718e8d8c58f55024a24e5b754f4bb80b19a820f25a",
+  "test_names_and_outcomes": [
+    "receipt::tests::failed_attempt_preserves_pending_status_and_full_evidence_through_retry ... ok",
+    "receipt::tests::failed_journal_transaction_does_not_change_publication_or_leave_partial_evidence ... ok",
+    "receipt::tests::history_is_distinct_from_current_status_and_missing_records ... ok",
+    "receipt::tests::inclusion_survives_retry_and_large_evidence_is_opt_in ... ok",
+    "receipt::tests::mixed_batch_keeps_failed_and_successful_evaluations_separate ... ok",
+    "receipt::tests::mutable_head_flags_do_not_answer_historical_inclusion ... ok",
+    "receipt::tests::rejected_without_a_status_event_still_explains_the_failed_attempt ... ok",
+    "receipt::tests::rejection_and_supersession_use_the_subjects_own_evidence ... ok",
+    "receipt::tests::unknown_subjects_and_foreign_snapshots_are_isolated ... ok"
+  ],
+  "tests": {
+    "exit": 0,
+    "failed": 0,
+    "ignored": 0,
+    "passed": 9
+  }
+}

@@ -25,7 +25,8 @@ from gate import read, require, valid
 
 sys.path.insert(0, str(KIT / "measurement"))
 from facts import run as recorded_facts  # noqa: E402
-from retry_probe import report as retry_report  # noqa: E402
+from retry_cold import report as retry_report  # noqa: E402
+from retry_probe import analyze as warm_probe  # noqa: E402
 
 DESIGN = "2167ff2299de8927ec53b66626e895a517404f06"
 PROBE = "f82ab39d6aba471e546f2ef94ceda84b86e0b24d"
@@ -34,6 +35,7 @@ M = KIT / "measurement"
 R = KIT / "records"
 A = R / "measurements"
 OLD = (A / "initial-public", A / "revised-public")
+REPEAT = R / "replication"
 REPAIRS = ("review-repair", "formal-repair")
 FIRST = ("reviewed", "resolved")
 PY = [sys.executable, "-B"]
@@ -41,6 +43,16 @@ PY = [sys.executable, "-B"]
 
 def sha(path):
     return digest(path.read_bytes())
+
+
+def check_inventory():
+    inventory = read(R / "artifacts.json")
+    for path, digest_value in inventory.items():
+        require(valid(path), "invalid artifact path")
+        item = KIT / path
+        require(item.is_file() and item.resolve() == item and sha(item) == digest_value,
+                "changed study artifact " + path)
+    print(len(inventory), "input, submission, decision and evidence files match their digests")
 
 
 def check_git(files):
@@ -127,7 +139,7 @@ def check_source(name, root, files):
           result["verus"]["verified"], "verified, controls and cold readback match")
 
 
-def verify_controls(root, opt, paired):
+def verify_controls(root, opt):
     directory = KIT / "decisions/resolved"
     records = read(R / "mutations.json")
     controls = read(directory / "challenge.json")
@@ -151,56 +163,140 @@ def verify_controls(root, opt, paired):
         env = dict(os.environ, VERUS=str(opt.verus.resolve(strict=True)))
         if opt.verus_rustup_home:
             env["RUSTUP_HOME"] = str(opt.verus_rustup_home.resolve(strict=True))
-        for name in (["resolved", "formal-repair"] if paired else ["resolved"]):
+        for name in ("resolved", "formal-repair"):
             trial = KIT / "decisions" / name
             proof = sp.check_output([*PY, trial / "challenge.py", root / name], env=env)
             require(json.loads(proof) == read(trial / "challenge.json"), "different proof " + name)
             print(name, "local Verus and mutation results match")
     if opt.rust_tests:
-        if paired:
-            checks = KIT / "decisions/formal-repair"
-            env = dict(os.environ, CARGO_PROFILE_TEST_DEBUG="0", CARGO_PROFILE_DEV_DEBUG="0",
-                       CARGO_INCREMENTAL="0", CARGO_NET_OFFLINE="true")
-            env.setdefault("CARGO_TARGET_DIR", str(root / "test-target"))
-            env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
-            env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
-            env["HOME"] = str(root)
-            output = sp.check_output([*PY, checks / "archive_controls.py", root / "formal-repair"], env=env)
-            require(json.loads(output) == read(checks / "archive_controls.json"), "archive controls differ")
-        sp.run([*PY, KIT / "mutations.py", "--out", root / "tests"], check=True)
+        checks = KIT / "decisions/formal-repair"
+        env = dict(os.environ, CARGO_PROFILE_TEST_DEBUG="0", CARGO_PROFILE_DEV_DEBUG="0",
+                   CARGO_INCREMENTAL="0", CARGO_NET_OFFLINE="true")
+        env.setdefault("CARGO_TARGET_DIR", str(root / "test-target"))
+        env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
+        env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+        env["HOME"] = str(root)
+        for key in ("AETHER_HOME", "DATABASE_URL", "AETHER_DB_PATH", "AETHER_API_TOKEN", "AETHER_SERVER_URL"):
+            env.pop(key, None)
+        output = sp.check_output([*PY, checks / "archive_controls.py", root / "formal-repair"], env=env)
+
+        def ordered(data):
+            # Rust's parallel test runner can report simultaneous failures in either order.
+            return [dict(row, failed_tests=sorted(row["failed_tests"])) for row in data]
+
+        require(ordered(json.loads(output)) == ordered(read(checks / "archive_controls.json")),
+                "archive controls differ")
+        print("All five archive mutations detected and both controls passed")
+        sp.run([*PY, KIT / "mutations.py", "--out", root / "tests"], check=True, env=env)
         require(read(root / "tests/results.json") == records, "different Rust test results")
 
 
-def check_data(root, opt, paired):
+def replay_tokens(root, label, baseline, batches, expected):
+    detail = root / (label + ".json")
+    sp.run([*PY, M / "compare.py", "--baseline", baseline, "--out", detail, *batches],
+           check=True, stdout=sp.DEVNULL)
+    require(read(detail) == json.loads(gzip.decompress(expected.read_bytes())), "different token results " + label)
+    print(label, "exact token and case replay passed")
+
+
+def check_repeat(root, observations):
+    repeat = recorded_facts(REPEAT / "baseline.json.gz", [REPEAT / "batch"])
+    require(repeat == read(REPEAT / "facts.json"), "changed independent readback")
+    require(repeat == observations, "mismatched normalized outcomes on repeat")
+    before = read(R / "promotions/resolved/summary.json")
+    after = restore(REPEAT / "resolved", root / "independent")
+    require(after["repo"] != before["repo"] and after["promotion"] != before["promotion"],
+            "same repository in the second run")
+    for field in ("feature_sha256", "intent_sha256", "binding_sha256", "verus", "http"):
+        require(after[field] == before[field], "second promotion disagreed on " + field)
+    # First captures of the repairs come from this replication, so count them once.
+    # The unmodified server and the six earlier versions have two different captures each.
+    reread = {("baseline", "reference"): REPEAT / "baseline.json.gz"}
+    for record in read(REPEAT / "batch/index.json"):
+        reread[record["arm"], record["client"]] = REPEAT / "batch" / record["file"]
+    require(sha(reread["baseline", "reference"]) != sha(A / "baseline.json.gz"), "baseline reused")
+    for folder in (*OLD, A / "repaired-public"):
+        for record in read(folder / "index.json"):
+            name, client = record["arm"], record["client"]
+            repeated = reread[name, client]
+            require((sha(repeated) == record["sha256"]) == (name in REPAIRS), "capture identity " + name)
+    # A fixture failure is part of the record. It must still be rejected.
+    warm = sorted((A / "retry-warm").glob("*.json.gz"))
+    require(len(warm) == 5, "missing rejected fixture")
+    for path in warm:
+        data = json.loads(gzip.decompress(path.read_bytes()))
+        try:
+            warm_probe(data)
+        except ValueError as exc:
+            require(str(exc) == "denial did not execute", "unexpected cause of rejection")
+        else:
+            raise ValueError("invalid warm-cache fixture passed")
+    print("All five warm-cache runs rejected by the original denial check, as recorded")
+    retry = retry_report(A / "retry")
+    require(set(retry) == {"baseline", *FIRST, *REPAIRS} and retry == read(A / "retry.json"),
+            "retry observations changed")
+    for (name, client), source in reread.items():
+        meta = json.loads(gzip.decompress(source.read_bytes()))["metadata"]
+        if name in retry:
+            require(retry[name]["server_sha256"] == meta["server_sha256"], "retry binary mismatch")
+        if name != "baseline":
+            require(meta["server_sha256"] == read(REPEAT / "builds.json")[name]["server_sha256"],
+                    "recompiled binary mismatch")
+    print("New repository, repeated baseline and six original versions agree on normalized results")
+    for name in (*FIRST, *REPAIRS):
+        value = retry[name]
+        print(name, "retry answers", value["correct_of_20"], "/ 20, failed gate logs",
+              value["retained_with_stderr"], "/ 18, unrelated logs", value["foreign_gate_visible"])
+
+
+def check_cli_and_suites():
+    demo = read(REPEAT / "cli.json")
+    binary = read(REPEAT / "builds.json")["formal-repair"]
+    for field in ("cli_sha256", "server_sha256"):
+        require(binary[field] == demo[field], "CLI trial used different binaries")
+    observed = [demo[k] for k in ("denied", "accepted", "later")]
+    receipts = [row["response"] for row in observed]
+    require([row["head"] for row in observed] == [0, 1, 2]
+            and all(row["earlier_failure_available"] for row in observed), "CLI evidence lost")
+    require(len({(v["repo_id"], v["proposal_id"], v["evidence_url"]) for v in receipts}) == 1
+            and receipts[0]["made_it_in"] is False
+            and receipts[0]["reason"]["code"] == "gate_failed", "CLI attribution")
+    first = receipts[1]["revision"]
+    require(all(v["made_it_in"] is True and v["revision"]["head_sequence"] == 1
+                and all(v["revision"][k] == first[k] for k in ("promotion_id", "head_id"))
+                for v in receipts[1:]) and first["is_current_head"] is True
+            and receipts[2]["revision"]["is_current_head"] is False, "CLI revision mismatch")
+    suites = read(REPEAT / "suites.json")
+    require(set(suites) == {"baseline", *REPAIRS}, "workspace test coverage")
+    for record in suites.values():
+        for label in ("sqlite", "postgres"):
+            result = record["summary"][label]
+            require(result["exit"] == result["failed"] == 0
+                    and result["passed"] == len(record[label]["passed"]) > 0, "test count mismatch")
+    print("CLI failure, retry and historical revision match. Workspace test inventories match.")
+
+
+def check_data(root, opt):
     baseline = A / "baseline.json.gz"
-    batches = list(OLD)
-    if paired:
-        batches.append(A / "repaired-public")
+    batches = [*OLD, A / "repaired-public"]
     observations = recorded_facts(baseline, batches, R / "builds")
+    require(set(observations) == {"baseline", *ARMS, *FIRST, *REPAIRS}, "incomplete experiment")
     early = {k: v for k, v in observations.items() if k not in REPAIRS}
     require(early == read(A / "first-facts.json"), "first observations changed")
-    if paired:
-        require(observations == read(A / "facts.json"), "repair observations changed")
-        retry = retry_report(A / "retry")
-        require(retry == read(A / "retry.json"), "retry observations changed")
-        for name, result in retry.items():
-            if name != "baseline":
-                require(result["server_sha256"] == read(R / "builds" / (name + ".json"))["server_sha256"],
-                        "retry binary mismatch")
-    for name in (*FIRST, *(REPAIRS if paired else ())):
+    require(observations == read(A / "facts.json"), "repair observations changed")
+    for name in (*FIRST, *REPAIRS):
         pair = observations[name]
         result = pair["candidate"]
         print(name, result["correct_existing_of_66"], "/ 66 subject answers,",
               result["explicit_failed_gate_record"], "/ 6 failed gate records,",
               "matched decisions", pair["matched_promotion_state"])
+    check_repeat(root, observations)
+    check_cli_and_suites()
     if opt.tokens:
-        detail = root / "computed.json"
-        sp.run([*PY, M / "compare.py", "--baseline", baseline, "--out", detail, *batches],
-               check=True, stdout=sp.DEVNULL)
-        expected = "analysis.json.gz" if paired else "first-analysis.json.gz"
-        require(read(detail) == json.loads(gzip.decompress((A / expected).read_bytes())),
-                "different case or token results")
-        print("Exact tokenizer replay passed for all recorded responses")
+        replay_tokens(root, "first", baseline, OLD, A / "first-analysis.json.gz")
+        replay_tokens(root, "combined", baseline, batches, A / "analysis.json.gz")
+        replay_tokens(root, "replication", REPEAT / "baseline.json.gz", [REPEAT / "batch"],
+                      REPEAT / "analysis.json.gz")
 
 
 def main():
@@ -208,19 +304,19 @@ def main():
     parser.add_argument("--tokens", action="store_true", help="Require cached o200k_base and tiktoken")
     parser.add_argument("--verus", type=Path, help="Re-execute draft comparison and Verus challenges")
     parser.add_argument("--verus-rustup-home", type=Path, default=os.getenv("AETHER_VERUS_RUSTUP_HOME"))
-    parser.add_argument("--rust-tests", action="store_true", help="Rerun the eight Rust mutations")
+    parser.add_argument("--rust-tests", action="store_true", help="Rerun eight Rust mutations and five archive mutations")
     opt = parser.parse_args()
     os.umask(0o077)
     files = initial_files()
     check_git(files)
     authors(files)
-    paired = (A / "repaired-public").is_dir()
+    check_inventory()
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp).resolve()
-        for name in [*ARMS, *FIRST, *(REPAIRS if paired else ())]:
+        for name in [*ARMS, *FIRST, *REPAIRS]:
             check_source(name, root, files)
-        verify_controls(root, opt, paired)
-        check_data(root, opt, paired)
+        verify_controls(root, opt)
+        check_data(root, opt)
     print("Recorded experiment reproduced. The preserved failures are expected findings.")
 
 
