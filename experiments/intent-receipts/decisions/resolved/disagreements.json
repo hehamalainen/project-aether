@@ -1,0 +1,18 @@
+{
+  "pending_with_inclusion_at_3": {
+    "codex": "Promoted",
+    "google": "InProgress"
+  },
+  "promoted_with_inclusions_at_3_and_9": {
+    "codex_sql_order": [
+      9,
+      3
+    ],
+    "google_sql_order": [
+      3,
+      9
+    ],
+    "codex_first_match": 9,
+    "google_first_match": 3
+  }
+}

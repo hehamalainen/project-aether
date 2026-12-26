@@ -1,0 +1,561 @@
+diff --git a/aether-rs/Cargo.lock b/aether-rs/Cargo.lock
+index 9d5d34090d550d6710e1962f46dde7860d3b1206..c3fd67a4d2d68ddd3253b9c33a6b5a4c1a90cfef 100644
+--- a/aether-rs/Cargo.lock
++++ b/aether-rs/Cargo.lock
+@@ -2338,6 +2338,7 @@ dependencies = [
+  "sha2",
+  "sqlx",
+  "tokio",
++ "tower",
+  "tracing",
+  "tracing-subscriber",
+  "uuid",
+diff --git a/aether-rs/crates/server/Cargo.toml b/aether-rs/crates/server/Cargo.toml
+index 5576867c5dbba7193ce723d607bccd9d717ba81f..998bf7e12fd1ad4329c1a8adf11ee5477c077bae 100644
+--- a/aether-rs/crates/server/Cargo.toml
++++ b/aether-rs/crates/server/Cargo.toml
+@@ -29,3 +29,4 @@ once_cell = "1.18.0"
+ [dev-dependencies]
+ reqwest = { version = "0.13.3", features = ["json"] }
+ 
++tower = { version = "0.5", features = ["util"] }
+diff --git a/aether-rs/crates/server/src/db_postgres.rs b/aether-rs/crates/server/src/db_postgres.rs
+index a50273580834b02485eaadf6fd06144c0d412170..61bb7cf51bc7f674d9cc6b6162dd0597452d8db1 100644
+--- a/aether-rs/crates/server/src/db_postgres.rs
++++ b/aether-rs/crates/server/src/db_postgres.rs
+@@ -262,6 +262,7 @@ pub fn create_app(state: Arc<PgAppState>) -> Router {
+             "/v1/repos/:id/proposals",
+             get(list_proposals).post(submit_proposal),
+         )
++        .merge(crate::receipt::routes(state.pool.clone()))
+         .route("/v1/repos/:id/head", get(get_head))
+         .route("/v1/repos/:id/frontier", get(get_frontier))
+         .route(
+diff --git a/aether-rs/crates/server/src/main.rs b/aether-rs/crates/server/src/main.rs
+index 169f7ff9b424784313dab6034810497fa5fa8e83..691c22c23e72a219ba195b03a9856b57a301315c 100644
+--- a/aether-rs/crates/server/src/main.rs
++++ b/aether-rs/crates/server/src/main.rs
+@@ -1,3 +1,5 @@
++mod receipt;
++
+ // PostgreSQL backend module (compiled only with --features db-postgres)
+ #[cfg(feature = "db-postgres")]
+ mod db_postgres;
+@@ -113,6 +115,7 @@ async fn main() -> anyhow::Result<()> {
+             "/v1/repos/:id/proposals",
+             get(list_proposals).post(submit_proposal),
+         )
++        .merge(crate::receipt::routes(state.pool.clone()))
+         .route("/v1/repos/:id/head", get(get_head))
+         .route(
+             "/v1/repos/:id/promotions",
+diff --git a/aether-rs/crates/server/src/receipt.rs b/aether-rs/crates/server/src/receipt.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..be2c7125e1754cb4236fa49012af88d7f183c73c
+--- /dev/null
++++ b/aether-rs/crates/server/src/receipt.rs
+@@ -0,0 +1,340 @@
++//! Read-only promotion history. A retry can exclude a proposal that already made it in.
++use axum::{
++    extract::{Path, State},
++    http::StatusCode,
++    routing::get,
++    Json, Router,
++};
++use chrono::{DateTime, Utc};
++use models::entities::{
++    AetherHead, ConflictSet, GateResult, OperationGraphNode, Promotion, Proposal, ProposalStatus,
++    Snapshot,
++};
++use serde::Serialize;
++use services::db::{Connection, Pool};
++use sqlx::{FromRow, Transaction};
++
++pub(super) fn routes<S: Clone + Send + Sync + 'static>(pool: Pool) -> Router<S> {
++    Router::new()
++        .route("/v1/repos/:id/proposals/:proposal_id/receipt", get(receipt))
++        .route(
++            "/v1/repos/:id/proposals/:proposal_id/receipt/evidence",
++            get(evidence),
++        )
++        .with_state(pool)
++}
++
++#[derive(Serialize)]
++struct Revision {
++    head_id: String,
++    sequence: i64,
++}
++
++#[derive(Serialize)]
++struct Receipt {
++    repo_id: String,
++    proposal_id: String,
++    status: ProposalStatus,
++    promoted: Option<bool>,
++    revision: Option<Revision>,
++    reason: Option<String>,
++    evidence_url: String,
++}
++
++#[derive(Serialize)]
++struct Evidence {
++    proposal: Proposal,
++    promotions: Vec<Promotion>,
++    heads: Vec<AetherHead>,
++    snapshots: Vec<Snapshot>,
++    operation_nodes: Vec<OperationGraphNode>,
++    gate_results: Vec<GateResult>,
++    events: Vec<Event>,
++    conflict_sets: Vec<ConflictSet>,
++}
++
++// Existing writers use uppercase event types, while the model's enum expects snake case.
++#[derive(FromRow, Serialize)]
++struct Event {
++    id: String,
++    repo_id: String,
++    proposal_id: String,
++    event_type: String,
++    event_reason: Option<String>,
++    path: Option<String>,
++    created_at: DateTime<Utc>,
++}
++
++type Database = <Connection as sqlx::Connection>::Database;
++
++fn internal(error: sqlx::Error) -> StatusCode {
++    tracing::error!("Failed to read promotion receipt: {error}");
++    StatusCode::INTERNAL_SERVER_ERROR
++}
++
++async fn read_snapshot(pool: &Pool) -> Result<Transaction<'static, Database>, StatusCode> {
++    let tx = pool.begin().await.map_err(internal)?;
++    // SQLite retains the first SELECT's snapshot. PostgreSQL defaults to one per statement.
++    #[cfg(feature = "db-postgres")]
++    let tx = {
++        let mut tx = tx;
++        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
++            .execute(&mut *tx)
++            .await
++            .map_err(internal)?;
++        tx
++    };
++    Ok(tx)
++}
++
++// IDs generated by the server are ASCII. LIKE is only a prefilter on serialized arrays.
++// In particular an underscore in an ID is a wildcard in SQL and must be compared exactly.
++fn contains(raw: &str, id: &str) -> bool {
++    serde_json::from_str::<Vec<String>>(raw).is_ok_and(|ids| ids.iter().any(|v| v == id))
++}
++
++fn explain(status: &ProposalStatus, detail: Option<&str>, excluded: bool) -> String {
++    use ProposalStatus::*;
++    match detail.map(str::trim).filter(|text| !text.is_empty()) {
++        Some("spatial_batching_exclusion") => {
++            "Superseded by an overlapping proposal during batch selection.".into()
++        }
++        Some("sequential_degradation_overlap") => {
++            "Superseded by an accepted overlapping proposal during sequential evaluation.".into()
++        }
++        Some("sequential_degradation_gate_failed") => {
++            "A required gate failed during sequential evaluation.".into()
++        }
++        Some(text) if text.starts_with("sequential_degradation_apply_failed:") => {
++            "Aether could not apply the proposed changes during sequential evaluation.".into()
++        }
++        Some(text) => {
++            // Keep the original text, including any long diagnostic, in the evidence.
++            let mut short: String = text.chars().take(128).collect();
++            if short.len() < text.len() {
++                short.push('…');
++            }
++            short
++        }
++        None => match status {
++            Pending if excluded => "Still pending after exclusion from a promotion.",
++            Pending => "Pending. No promotion decision has been recorded.",
++            Ingested => "Accepted and awaiting evaluation.",
++            Evaluating => "Evaluation is still in progress.",
++            Superseded => "Superseded by another proposal.",
++            Rejected => "Rejected. No detailed reason was recorded.",
++            Quarantined => "Quarantined. No detailed reason was recorded.",
++            Promoted => "Marked promoted, but the revision could not be verified.",
++        }
++        .into(),
++    }
++}
++
++#[derive(FromRow)]
++struct Publication {
++    included_proposals: String,
++    excluded_proposals: String,
++    head_id: Option<String>,
++    sequence: Option<i64>,
++}
++
++async fn receipt(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    State(pool): State<Pool>,
++) -> Result<Json<Receipt>, StatusCode> {
++    let mut tx = read_snapshot(&pool).await?;
++    let status: ProposalStatus =
++        sqlx::query_scalar("SELECT status FROM aether_proposals WHERE repo_id = $1 AND id = $2")
++            .bind(&repo_id)
++            .bind(&proposal_id)
++            .fetch_optional(&mut *tx)
++            .await
++            .map_err(internal)?
++            .ok_or(StatusCode::NOT_FOUND)?;
++
++    // Never use the current repo head or the most recent exclusion to infer the revision.
++    let rows = sqlx::query_as::<_, Publication>(
++        "SELECT m.included_proposals, m.excluded_proposals, h.id AS head_id, h.sequence
++         FROM aether_promotions m LEFT JOIN aether_heads h
++           ON h.repo_id = m.repo_id AND h.promotion_id = m.id
++          AND h.id = m.to_head_id AND h.sequence = m.to_head_sequence
++         WHERE m.repo_id = $1 AND (m.included_proposals LIKE $2 OR m.excluded_proposals LIKE $2)
++         ORDER BY m.to_head_sequence, m.id",
++    )
++    .bind(&repo_id)
++    .bind(format!("%\"{proposal_id}\"%"))
++    .fetch_all(&mut *tx)
++    .await
++    .map_err(internal)?;
++
++    let inclusion = rows
++        .iter()
++        .find(|r| contains(&r.included_proposals, &proposal_id));
++    let revision = inclusion.and_then(|r| {
++        Some(Revision {
++            head_id: r.head_id.clone()?,
++            sequence: r.sequence?,
++        })
++    });
++    let (promoted, reason) = if revision.is_some() {
++        (Some(true), None)
++    } else if inclusion.is_some() || status == ProposalStatus::Promoted {
++        (None, Some(explain(&ProposalStatus::Promoted, None, false)))
++    } else {
++        let detail = sqlx::query_scalar::<_, String>(
++            "SELECT event_reason FROM aether_system_metric_events
++             WHERE repo_id = $1 AND proposal_id = $2 AND upper(event_type) = $3
++               AND event_reason IS NOT NULL AND trim(event_reason) <> ''
++             ORDER BY created_at DESC, id DESC LIMIT 1",
++        )
++        .bind(&repo_id)
++        .bind(&proposal_id)
++        .bind(format!("STATUS_{status:?}").to_ascii_uppercase())
++        .fetch_optional(&mut *tx)
++        .await
++        .map_err(internal)?;
++        let excluded = rows
++            .iter()
++            .any(|r| contains(&r.excluded_proposals, &proposal_id));
++        (
++            Some(false),
++            Some(explain(&status, detail.as_deref(), excluded)),
++        )
++    };
++    tx.commit().await.map_err(internal)?;
++    Ok(Json(Receipt {
++        evidence_url: format!("/v1/repos/{repo_id}/proposals/{proposal_id}/receipt/evidence"),
++        repo_id,
++        proposal_id,
++        status,
++        promoted,
++        revision,
++        reason,
++    }))
++}
++
++// Expand only our own JSON-encoded list of matching IDs, using one bind per list.
++#[cfg(feature = "db-sqlite")]
++const IDS: &str = "SELECT value FROM json_each($2)";
++#[cfg(feature = "db-postgres")]
++const IDS: &str = "SELECT jsonb_array_elements_text($2::jsonb)";
++
++async fn evidence(
++    Path((repo_id, proposal_id)): Path<(String, String)>,
++    State(pool): State<Pool>,
++) -> Result<Json<Evidence>, StatusCode> {
++    let mut tx = read_snapshot(&pool).await?;
++    let proposal = sqlx::query_as::<_, Proposal>(
++        "SELECT * FROM aether_proposals WHERE repo_id = $1 AND id = $2",
++    )
++    .bind(&repo_id)
++    .bind(&proposal_id)
++    .fetch_optional(&mut *tx)
++    .await
++    .map_err(internal)?
++    .ok_or(StatusCode::NOT_FOUND)?;
++
++    let pattern = format!("%\"{proposal_id}\"%");
++    let mut promotions = sqlx::query_as::<_, Promotion>(
++        "SELECT * FROM aether_promotions
++         WHERE repo_id = $1 AND (included_proposals LIKE $2 OR excluded_proposals LIKE $2)
++         ORDER BY to_head_sequence, id",
++    )
++    .bind(&repo_id)
++    .bind(&pattern)
++    .fetch_all(&mut *tx)
++    .await
++    .map_err(internal)?;
++    promotions.retain(|p| {
++        contains(&p.included_proposals, &proposal_id)
++            || contains(&p.excluded_proposals, &proposal_id)
++    });
++
++    let promotion_ids =
++        serde_json::json!(promotions.iter().map(|p| &p.id).collect::<Vec<_>>()).to_string();
++    let heads = sqlx::query_as::<_, AetherHead>(&format!(
++        "SELECT * FROM aether_heads WHERE repo_id = $1 AND promotion_id IN ({IDS}) ORDER BY sequence, id"
++    ))
++    .bind(&repo_id)
++    .bind(&promotion_ids)
++    .fetch_all(&mut *tx)
++    .await
++    .map_err(internal)?;
++    let operation_nodes = sqlx::query_as::<_, OperationGraphNode>(&format!(
++        "SELECT * FROM aether_operation_graph_nodes WHERE repo_id = $1 AND promotion_id IN ({IDS}) ORDER BY id"
++    ))
++    .bind(&repo_id)
++    .bind(&promotion_ids)
++    .fetch_all(&mut *tx)
++    .await
++    .map_err(internal)?;
++
++    // Include the complete snapshot context of an actual inclusion. A batch that merely
++    // excluded this proposal must not donate its winners' gate results to the loser.
++    let snapshot_ids = serde_json::json!(heads
++        .iter()
++        .filter(|h| promotions
++            .iter()
++            .any(|p| p.to_head_id == h.id && contains(&p.included_proposals, &proposal_id)))
++        .map(|h| &h.snapshot_id)
++        .collect::<Vec<_>>())
++    .to_string();
++    let snapshots = sqlx::query_as::<_, Snapshot>(&format!(
++        "SELECT * FROM aether_snapshots WHERE repo_id = $1 AND (id IN ({IDS})
++            OR id IN (SELECT snapshot_id FROM aether_gate_results WHERE repo_id = $1 AND proposal_id = $3))
++         ORDER BY head_sequence, id"
++    ))
++    .bind(&repo_id)
++    .bind(&snapshot_ids)
++    .bind(&proposal_id)
++    .fetch_all(&mut *tx)
++    .await
++    .map_err(internal)?;
++    let gate_results = sqlx::query_as::<_, GateResult>(&format!(
++        "SELECT * FROM aether_gate_results
++         WHERE repo_id = $1 AND (snapshot_id IN ({IDS}) OR proposal_id = $3) ORDER BY id"
++    ))
++    .bind(&repo_id)
++    .bind(&snapshot_ids)
++    .bind(&proposal_id)
++    .fetch_all(&mut *tx)
++    .await
++    .map_err(internal)?;
++    let events = sqlx::query_as::<_, Event>(
++        "SELECT * FROM aether_system_metric_events
++         WHERE repo_id = $1 AND proposal_id = $2 ORDER BY created_at, id",
++    )
++    .bind(&repo_id)
++    .bind(&proposal_id)
++    .fetch_all(&mut *tx)
++    .await
++    .map_err(internal)?;
++    let mut conflict_sets = sqlx::query_as::<_, ConflictSet>(
++        "SELECT * FROM aether_conflict_sets
++         WHERE repo_id = $1 AND (id = $2 OR proposal_ids LIKE $3) ORDER BY created_at, id",
++    )
++    .bind(&repo_id)
++    .bind(&proposal.conflict_set_id)
++    .bind(&pattern)
++    .fetch_all(&mut *tx)
++    .await
++    .map_err(internal)?;
++    conflict_sets.retain(|cs| {
++        proposal.conflict_set_id.as_deref() == Some(&cs.id)
++            || contains(&cs.proposal_ids, &proposal_id)
++    });
++    tx.commit().await.map_err(internal)?;
++    Ok(Json(Evidence {
++        proposal,
++        promotions,
++        heads,
++        snapshots,
++        operation_nodes,
++        gate_results,
++        events,
++        conflict_sets,
++    }))
++}
++
++#[cfg(all(test, feature = "db-sqlite"))]
++mod tests;
+diff --git a/aether-rs/crates/server/src/receipt/tests.rs b/aether-rs/crates/server/src/receipt/tests.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2a44dc3ab6ef2ef258957b09edf7600a27fdc11f
+--- /dev/null
++++ b/aether-rs/crates/server/src/receipt/tests.rs
+@@ -0,0 +1,158 @@
++use super::*;
++use axum::{
++    body::{to_bytes, Body},
++    http::Request,
++};
++use serde_json::{json, Value};
++use tower::ServiceExt;
++
++async fn fixture() -> Pool {
++    let pool = sqlx::sqlite::SqlitePoolOptions::new()
++        .max_connections(1)
++        .connect("sqlite::memory:")
++        .await
++        .unwrap();
++    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
++    sqlx::raw_sql(r#"
++        INSERT INTO aether_repositories (id, name, head_id, head_sequence)
++            VALUES ('r', 'first', 'h2', 2), ('s', 'second', NULL, 0);
++        INSERT INTO aether_proposals (id, repo_id, agent_id, source, status, change_content) VALUES
++            ('p_a','r','one','manual','PROMOTED','full source'),
++            ('p_b','r','two','manual','PROMOTED','second source'),
++            ('p_c','r','three','manual','SUPERSEDED','loser'),
++            ('p_d','r','four','manual','REJECTED','bad patch'),
++            ('p_e','r','five','manual','PENDING','no decision'),
++            ('p_f','r','six','manual','PROMOTED','missing publication');
++        INSERT INTO aether_promotions
++            (id, repo_id, to_head_id, to_head_sequence, included_proposals, excluded_proposals) VALUES
++            ('m1','r','h1',1,'["p_a"]','["p_c","p_d"]'),
++            ('m2','r','h2',2,'["p_b"]','["p_a"]'),
++            ('m3','r','h3',3,'["pXe","p_extra"]','[]');
++        INSERT INTO aether_snapshots (id, repo_id, head_sequence, content_hash)
++            VALUES ('s1','r',1,'hash1'), ('s2','r',2,'hash2'), ('foreign','s',3,'foreign');
++        INSERT INTO aether_heads (id, repo_id, sequence, snapshot_id, promotion_id, is_canonical)
++            VALUES ('h1','r',1,'s1','m1',0), ('h2','r',2,'s2','m2',1), ('h3','r',3,'foreign','m3',0);
++        INSERT INTO aether_gate_results (id, repo_id, snapshot_id, gate_name, status, stdout)
++            VALUES ('g1','r','s1','compile','PASS','marker'),
++                   ('g2','r','s2','test','PASS','later winner'),
++                   ('g3','s','foreign','private','PASS','foreign output');
++        INSERT INTO aether_system_metric_events (id,repo_id,proposal_id,event_type,event_reason)
++            VALUES ('a','r','p_c','STATUS_SUPERSEDED','spatial_batching_exclusion'),
++                   ('b','r','p_d','status_rejected','sequential_degradation_gate_failed'),
++                   ('c','r','p_d','SUBMIT_ACCEPTED','wrong event'),
++                   ('d','s','p_d','STATUS_REJECTED','wrong repository');
++    "#).execute(&pool).await.unwrap();
++    pool
++}
++
++async fn get_json(app: &Router, path: &str) -> Value {
++    let request = Request::get(path).body(Body::empty()).unwrap();
++    let response = app.clone().oneshot(request).await.unwrap();
++    assert_eq!(response.status(), StatusCode::OK, "{path}");
++    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
++    serde_json::from_slice(&bytes).unwrap()
++}
++
++#[tokio::test]
++async fn inclusion_survives_retry_and_large_evidence_is_opt_in() {
++    let pool = fixture().await;
++    let marker = "long-output".repeat(8192);
++    sqlx::query("UPDATE aether_gate_results SET stdout = $1 WHERE id = 'g1'")
++        .bind(&marker)
++        .execute(&pool)
++        .await
++        .unwrap();
++    sqlx::query("UPDATE aether_promotions SET evidence = $1 WHERE id = 'm1'")
++        .bind(&marker)
++        .execute(&pool)
++        .await
++        .unwrap();
++    sqlx::query("UPDATE aether_proposals SET task_id = $1 WHERE id = 'p_a'")
++        .bind(&marker)
++        .execute(&pool)
++        .await
++        .unwrap();
++    // Exercise both routes over the same read-only connection.
++    sqlx::query("PRAGMA query_only = ON")
++        .execute(&pool)
++        .await
++        .unwrap();
++    let app = routes(pool);
++    let path = "/v1/repos/r/proposals/p_a/receipt";
++    let receipt = get_json(&app, path).await;
++    assert_eq!(receipt["promoted"], true);
++    assert_eq!(receipt["revision"], json!({"head_id":"h1","sequence":1}));
++    assert!(receipt["reason"].is_null());
++    assert!(receipt.to_string().len() < 512);
++    assert_eq!(receipt, get_json(&app, path).await);
++    let evidence = get_json(&app, receipt["evidence_url"].as_str().unwrap()).await;
++    assert_eq!(evidence["proposal"]["change_content"], "full source");
++    assert_eq!(evidence["promotions"][0]["evidence"], marker);
++    assert_eq!(evidence["promotions"][1]["id"], "m2");
++    assert_eq!(evidence["gate_results"].as_array().unwrap().len(), 1);
++    assert_eq!(evidence["gate_results"][0]["stdout"], marker);
++    assert_eq!(evidence["snapshots"][0]["content_hash"], "hash1");
++}
++
++#[tokio::test]
++async fn rejection_and_supersession_use_the_subjects_own_evidence() {
++    let app = routes(fixture().await);
++    for (id, code, cause) in [
++        ("p_c", "SUPERSEDED", "overlapping proposal"),
++        ("p_d", "REJECTED", "required gate failed"),
++        ("p_e", "PENDING", "Pending"),
++    ] {
++        let receipt = get_json(&app, &format!("/v1/repos/r/proposals/{id}/receipt")).await;
++        assert_eq!(receipt["promoted"], false);
++        assert!(receipt["revision"].is_null());
++        assert_eq!(receipt["status"], code);
++        assert!(receipt["reason"].as_str().unwrap().contains(cause));
++        let evidence = get_json(&app, receipt["evidence_url"].as_str().unwrap()).await;
++        assert_eq!(evidence["gate_results"], json!([]));
++        assert!(!evidence.to_string().contains("wrong repository"));
++        if id == "p_e" {
++            // pXe would match the SQL LIKE wildcard in p_e.
++            assert_eq!(evidence["promotions"], json!([]));
++        }
++    }
++}
++
++#[tokio::test]
++async fn history_is_distinct_from_current_status_and_missing_records() {
++    let pool = fixture().await;
++    sqlx::query("UPDATE aether_proposals SET status = 'SUPERSEDED' WHERE id = 'p_a'")
++        .execute(&pool)
++        .await
++        .unwrap();
++    let app = routes(pool);
++    let previous = get_json(&app, "/v1/repos/r/proposals/p_a/receipt").await;
++    assert_eq!(previous["status"], "SUPERSEDED");
++    assert_eq!(previous["promoted"], true);
++    assert_eq!(previous["revision"]["sequence"], 1);
++    let unknown = get_json(&app, "/v1/repos/r/proposals/p_f/receipt").await;
++    assert!(unknown["promoted"].is_null());
++    assert!(unknown["revision"].is_null());
++    assert!(unknown["reason"].as_str().unwrap().contains("verified"));
++}
++
++#[tokio::test]
++async fn unknown_subjects_and_foreign_snapshots_are_isolated() {
++    let pool = fixture().await;
++    sqlx::query("UPDATE aether_heads SET snapshot_id = 'foreign' WHERE id = 'h1'")
++        .execute(&pool)
++        .await
++        .unwrap();
++    let app = routes(pool);
++    for path in ["/v1/repos/r/proposals/missing", "/v1/repos/s/proposals/p_a"] {
++        for suffix in ["/receipt", "/receipt/evidence"] {
++            let req = Request::get(format!("{path}{suffix}"))
++                .body(Body::empty())
++                .unwrap();
++            let response = app.clone().oneshot(req).await.unwrap();
++            assert_eq!(response.status(), StatusCode::NOT_FOUND);
++        }
++    }
++    let evidence = get_json(&app, "/v1/repos/r/proposals/p_a/receipt/evidence").await;
++    assert_eq!(evidence["snapshots"], json!([]));
++    assert_eq!(evidence["gate_results"], json!([]));
++}

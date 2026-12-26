@@ -1,0 +1,807 @@
+diff --git a/AGENTS.md b/AGENTS.md
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -31,6 +31,10 @@
+ - Run Rust tests (Postgres profile): `DATABASE_URL=postgres://localhost/postgres cargo test --workspace --no-default-features --features db-postgres`
+ - Run Rust linter: `cargo clippy --workspace --all-targets --all-features`
+ 
++### Isolated multi-file proof promotion
++
++The opt-in local PostgreSQL control plane builds with `cargo build --manifest-path aether-rs/Cargo.toml --locked -p server --no-default-features --features proof-bundle`. Use a dedicated disposable database and the accompanying bundle runner. A sealed gate must verify all files before automatic promotion. The server exposes no ordinary write or direct commit endpoints in this profile.
++
+ ### Offline proof experiment
+ 
+ Run `python3 -B experiments/proof-retry-cost/audit.py` for the six token comparisons. Run `python3 -B experiments/proof-retry-cost/verification/replay.py` to reconstruct the two proof edits or add `--verus /absolute/path/to/verus` to verify them. See the [experiment guide](experiments/proof-retry-cost/README.md) for scope and toolchain details. These commands do not call models.
+diff --git a/aether-rs/crates/server/Cargo.toml b/aether-rs/crates/server/Cargo.toml
+--- a/aether-rs/crates/server/Cargo.toml
++++ b/aether-rs/crates/server/Cargo.toml
+@@ -5,6 +5,7 @@
+ 
+ [features]
+ default = ["db-sqlite"]
++proof-bundle = ["db-postgres"]
+ db-sqlite = ["sqlx/sqlite", "services/db-sqlite"]
+ db-postgres = ["sqlx/postgres", "services/db-postgres"]
+ 
+diff --git a/aether-rs/crates/server/migrations_pg/20261226000000_proof_bundle.sql b/aether-rs/crates/server/migrations_pg/20261226000000_proof_bundle.sql
+new file mode 100644
+--- /dev/null
++++ b/aether-rs/crates/server/migrations_pg/20261226000000_proof_bundle.sql
+@@ -0,0 +1 @@
++ALTER TABLE aether_repositories ADD COLUMN proof_policy TEXT;
+diff --git a/aether-rs/crates/server/src/db_postgres.rs b/aether-rs/crates/server/src/db_postgres.rs
+--- a/aether-rs/crates/server/src/db_postgres.rs
++++ b/aether-rs/crates/server/src/db_postgres.rs
+@@ -7,6 +7,8 @@
+ // - PG-specific error mapping (23505/40001/40P01)
+ // - Separate migration directory (migrations_pg/)
+ 
++#[cfg(feature = "proof-bundle")]
++mod bundle;
+ use anyhow::Context;
+ use axum::{
+     extract::{Path, State},
+@@ -115,6 +117,9 @@
+         .with(tracing_subscriber::fmt::layer())
+         .init();
+ 
++    #[cfg(feature = "proof-bundle")]
++    anyhow::ensure!(bundle::ready(), "proof-bundle requires a dedicated, sealed local workflow");
++
+     // Resolve DB URL — must be postgres:// for this binary
+     let db_url = std::env::var("DATABASE_URL")
+         .or_else(|_| std::env::var("AETHER_DB_PATH"))
+@@ -148,6 +153,12 @@
+         .run(&pool)
+         .await
+         .context("Failed to run PostgreSQL database migrations")?;
++
++    let mismatched: bool = sqlx::query_scalar(
++        "SELECT EXISTS(SELECT FROM aether_repositories WHERE
++         CASE WHEN $1 THEN proof_policy IS DISTINCT FROM 'rust.bundle.v1' ELSE proof_policy IS NOT NULL END)"
++    ).bind(cfg!(feature = "proof-bundle")).fetch_one(&pool).await?;
++    anyhow::ensure!(!mismatched, "proof-bundle requires a dedicated database");
+ 
+     let trust_service = Arc::new(services::trust_service::TrustService::new(pool.clone()));
+     let waiter_count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+@@ -237,6 +248,8 @@
+     let app = create_app(state);
+ 
+     let host = super::resolve_server_host_from_env()?;
++    #[cfg(feature = "proof-bundle")]
++    anyhow::ensure!(host == "127.0.0.1", "proof-bundle requires loopback");
+     let port: u16 = std::env::var("PORT").unwrap_or_else(|_| "8100".to_string()).parse().unwrap_or(8100);
+     let listener = tokio::net::TcpListener::bind(format!("{}:{}", host, port)).await?;
+     tracing::info!(
+@@ -253,6 +266,10 @@
+ // ============================================================================
+ 
+ pub fn create_app(state: Arc<PgAppState>) -> Router {
++    #[cfg(feature = "proof-bundle")]
++    if cfg!(feature = "proof-bundle") {
++        return bundle::routes(state);
++    }
+     Router::new()
+         .route("/", get(super::root_handler))
+         .route("/v1/health", get(super::health_check))
+@@ -651,6 +668,8 @@
+     Json(payload): Json<ProposalCreate>,
+ ) -> Result<(axum::http::StatusCode, Json<ProposalResponse>), axum::http::StatusCode> {
+     use std::sync::atomic::Ordering;
++    #[cfg(feature = "proof-bundle")]
++    bundle::enrolled(&state.pool, &id).await?;
+     SUBMIT_METRICS.count.fetch_add(1, Ordering::Relaxed);
+ 
+     let normalized_affected_paths = crdt::document_store::validate_proposal_paths(
+@@ -1502,6 +1521,10 @@
+     let storage_base = std::path::PathBuf::from(format!("{}/.aether/aether_storage", home));
+     let orchestrator =
+         services::promotion_orchestrator::PromotionOrchestrator::new(storage_base.clone());
++    #[cfg(feature = "proof-bundle")]
++    let orchestrator = services::promotion_orchestrator::PromotionOrchestrator {
++        require_complete_batch: true, ..orchestrator
++    };
+ 
+     let t_db_read_base_snapshot_start = std::time::Instant::now();
+     let (mut t_db_checkout_base_snapshot, mut t_db_exec_base_snapshot) = (0.0, 0.0);
+@@ -1596,6 +1619,16 @@
+         timings.insert("t_db_exec_base_snapshot".to_string(), t_db_exec_base_snapshot);
+     }
+ 
++    #[cfg(feature = "proof-bundle")]
++    let policy_score = if bundle::receipt(
++        &repo, &payload.proposal_ids, &candidate_proposals, &orch_res.gate_results,
++        &snapshot_id, &state_hash, &orch_res.temp_workspace,
++    ) {
++        policy_score
++    } else {
++        0.0
++    };
++
+     // 0. Early Rejection Check
+     if policy_score == 0.0 {
+         // Clean up the temp workspace immediately (no snapshot persisted)
+@@ -1707,8 +1740,12 @@
+ 
+     // Revalidate repo
+     let t_db_revalidate_start = std::time::Instant::now();
++    #[cfg(feature = "proof-bundle")]
++    let revalidate_sql = "SELECT * FROM aether_repositories WHERE id=$1 AND proof_policy='rust.bundle.v1' FOR NO KEY UPDATE";
++    #[cfg(not(feature = "proof-bundle"))]
++    let revalidate_sql = "SELECT * FROM aether_repositories WHERE id = $1";
+     let repo_check =
+-        match sqlx::query_as::<_, Repository>("SELECT * FROM aether_repositories WHERE id = $1")
++        match sqlx::query_as::<_, Repository>(revalidate_sql)
+             .bind(&id)
+             .fetch_optional(&mut *tx)
+             .await
+@@ -1720,6 +1757,11 @@
+             }
+         };
+ 
++    #[cfg(feature = "proof-bundle")]
++    if !bundle::pinned(&repo_check) {
++        orchestrator.cleanup_snapshot(&repo.id, &snapshot_id);
++        return Err(axum::http::StatusCode::FORBIDDEN);
++    }
+     if repo_check.head_id != old_head_id || repo_check.head_sequence != old_seq {
+         let _ = std::fs::remove_dir_all(&canonical_path);
+         return Err(axum::http::StatusCode::CONFLICT);
+@@ -1973,7 +2015,7 @@
+         .bind(policy_score)
+         .bind(raw_score) // Raw score is parity-correct!
+         .bind(final_score)
+-        .bind("soak_driver")
++        .bind(if cfg!(feature = "proof-bundle") { "bundle_proof_auto" } else { "soak_driver" })
+         .bind(now)
+         .execute(&mut *tx)
+         .await.is_err() {
+@@ -1981,6 +2023,16 @@
+             return Err(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
+         }
+     let t_db_insert_promotion = t_db_insert_promotion_start.elapsed().as_secs_f64() * 1000.0;
++
++    #[cfg(feature = "proof-bundle")]
++    if let Some(parent) = old_head_id.as_ref() {
++        let retired = sqlx::query("UPDATE aether_heads SET is_canonical=false WHERE repo_id=$1 AND id=$2 AND sequence=$3 AND is_canonical")
++            .bind(&id).bind(parent).bind(old_seq).execute(&mut *tx).await;
++        if !matches!(retired, Ok(row) if row.rows_affected() == 1) {
++            orchestrator.cleanup_snapshot(&repo.id, &snapshot_id);
++            return Err(axum::http::StatusCode::CONFLICT);
++        }
++    }
+ 
+     let t_db_insert_head_start = std::time::Instant::now();
+     if sqlx::query("INSERT INTO aether_heads (id, repo_id, sequence, snapshot_id, promotion_id, created_at, is_canonical) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+diff --git a/aether-rs/crates/server/src/db_postgres/bundle.rs b/aether-rs/crates/server/src/db_postgres/bundle.rs
+new file mode 100644
+--- /dev/null
++++ b/aether-rs/crates/server/src/db_postgres/bundle.rs
+@@ -0,0 +1,562 @@
++//! Opt-in local promotion of one sealed baseline and one complete Rust bundle.
++//! The operator pins the policy and gate. No request chooses either or commits a head.
++use super::*;
++use axum::http::StatusCode as Code;
++use models::entities::{GateResult, GateStatus, Proposal};
++use serde_json::{json, Value};
++use sha2::{Digest, Sha256};
++use std::collections::{BTreeMap, BTreeSet};
++use std::path::{Path as FsPath, PathBuf};
++
++const GATE: &str = "bundle-verus";
++const POLICY: &str = "rust.bundle.v1";
++const INVALID: Code = Code::UNPROCESSABLE_ENTITY;
++const UNAVAILABLE: Code = Code::SERVICE_UNAVAILABLE;
++static DISPATCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
++type Result<T> = std::result::Result<T, Code>;
++type Files = BTreeMap<String, String>;
++
++fn digest(data: impl AsRef<[u8]>) -> String {
++    format!("{:x}", Sha256::digest(data))
++}
++
++fn sha(value: &str) -> bool {
++    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
++}
++
++fn setting(name: &str) -> Result<String> {
++    std::env::var(name)
++        .ok()
++        .filter(|v| !v.is_empty())
++        .ok_or(UNAVAILABLE)
++}
++
++fn gate_config() -> Result<String> {
++    Ok(
++        json!([{"name":GATE,"required":true,"order":0,"timeout_seconds":600,
++        "command":setting("AETHER_BUNDLE_GATE")?}])
++        .to_string(),
++    )
++}
++
++fn valid_path(path: &str) -> bool {
++    path.len() <= 512
++        && path.split('/').all(|part| {
++            !part.is_empty()
++                && !part.starts_with('.')
++                && part.len() <= 200
++                && part
++                    .bytes()
++                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
++        })
++}
++
++#[derive(Deserialize)]
++struct Plan {
++    version: u8,
++    baseline: Files,
++    candidate: Files,
++    entry: String,
++    verifier: String,
++    required: Vec<String>,
++    commands: Vec<Vec<String>>,
++    intent: String,
++}
++
++impl Plan {
++    fn valid(&self) -> bool {
++        let paths: BTreeSet<_> = self
++            .candidate
++            .keys()
++            .map(|p| p.to_ascii_lowercase())
++            .collect();
++        self.version == 1
++            && !self.baseline.is_empty()
++            && self.baseline != self.candidate
++            && self.baseline.keys().all(|p| self.candidate.contains_key(p))
++            && (2..=128).contains(&self.candidate.len())
++            && paths.len() == self.candidate.len()
++            && self.candidate.keys().all(|p| {
++                valid_path(p)
++                    && FsPath::new(p)
++                        .ancestors()
++                        .skip(1)
++                        .all(|a| !paths.contains(&a.to_string_lossy().to_ascii_lowercase()))
++            })
++            && self
++                .baseline
++                .values()
++                .chain(self.candidate.values())
++                .all(|v| sha(v))
++            && self.entry.ends_with(".rs")
++            && self.candidate.contains_key(&self.entry)
++            && sha(&self.verifier)
++            && sha(&self.intent)
++            && !self.required.is_empty()
++            && self.required.iter().all(|n| !n.is_empty())
++            && !self.commands.is_empty()
++            && self.commands.iter().all(|c| !c.is_empty())
++    }
++    fn expected(&self, sequence: i64) -> Result<&Files> {
++        match sequence {
++            0 => Ok(&self.baseline),
++            1 => Ok(&self.candidate),
++            _ => Err(Code::CONFLICT),
++        }
++    }
++}
++
++fn plan() -> Result<Plan> {
++    let path = setting("AETHER_BUNDLE_PLAN")?;
++    let data = std::fs::read(path).map_err(|_| UNAVAILABLE)?;
++    if digest(&data) != setting("AETHER_BUNDLE_BINDING")? {
++        return Err(UNAVAILABLE);
++    }
++    let value: Plan = serde_json::from_slice(&data).map_err(|_| UNAVAILABLE)?;
++    value.valid().then_some(value).ok_or(UNAVAILABLE)
++}
++
++pub(super) fn ready() -> bool {
++    setting("AETHER_API_TOKEN").is_ok_and(|v| sha(&v))
++        && setting("AETHER_BUNDLE_AUDIT").is_ok_and(|p| FsPath::new(&p).is_dir())
++        && plan().is_ok()
++        && gate_config().is_ok()
++}
++
++pub(super) fn pinned(repo: &Repository) -> bool {
++    ready()
++        && repo.auto_promote
++        && !repo.crdt_enabled
++        && repo.description == setting("AETHER_BUNDLE_BINDING").ok()
++        && repo.gate_config == gate_config().ok()
++}
++
++pub(super) async fn enrolled(pool: &PgPool, id: &str) -> Result<()> {
++    sqlx::query_scalar::<_, String>(
++        "SELECT id FROM aether_repositories WHERE id=$1 AND proof_policy=$2",
++    )
++    .bind(id)
++    .bind(POLICY)
++    .fetch_optional(pool)
++    .await
++    .map_err(map_pg_err)?
++    .map(|_| ())
++    .ok_or(Code::FORBIDDEN)
++}
++
++pub(super) fn routes(state: Arc<PgAppState>) -> Router {
++    Router::new()
++        .route("/v1/health", get(super::super::health_check))
++        .route("/v1/repos", post(create))
++        .route("/v1/repos/:id/head", get(get_head))
++        .route("/v1/repos/:id/promotions", get(list_promotions))
++        .route("/v1/repos/:id/verified-bundle", post(submit))
++        .route("/v1/repos/:id/bundles/:sequence", get(read))
++        .layer(axum::middleware::from_fn(
++            super::super::api_token_auth_middleware,
++        ))
++        .with_state(state)
++}
++
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Create {
++    name: String,
++}
++
++async fn create(
++    State(state): State<Arc<PgAppState>>,
++    Json(input): Json<Create>,
++) -> Result<Json<Repository>> {
++    if !ready() {
++        return Err(UNAVAILABLE);
++    }
++    let row = sqlx::query_as::<_, Repository>(
++        "INSERT INTO aether_repositories(id,name,description,proof_policy,gate_config,auto_promote,crdt_enabled)
++         VALUES($1,$2,$3,$4,$5,true,false) RETURNING *"
++    ).bind(generate_id("repo")).bind(input.name).bind(setting("AETHER_BUNDLE_BINDING")?)
++        .bind(POLICY).bind(gate_config()?).fetch_one(&state.pool).await.map_err(map_pg_err)?;
++    Ok(Json(row))
++}
++
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Submission {
++    agent_id: String,
++    base_head_id: Option<String>,
++    base_head_sequence: i64,
++    binding: String,
++    files: Files,
++}
++
++async fn submit(
++    Path(id): Path<String>,
++    State(state): State<Arc<PgAppState>>,
++    Json(input): Json<Submission>,
++) -> Result<Json<PromotionResponse>> {
++    let _guard = DISPATCH.lock().await;
++    enrolled(&state.pool, &id).await?;
++    let Json(repo) = get_repo(Path(id.clone()), State(state.clone())).await?;
++    if !pinned(&repo) || input.binding != setting("AETHER_BUNDLE_BINDING")? {
++        return Err(Code::FORBIDDEN);
++    }
++    if repo.head_id != input.base_head_id || repo.head_sequence != input.base_head_sequence {
++        return Err(Code::CONFLICT);
++    }
++    let policy = plan()?;
++    let expected = policy.expected(repo.head_sequence)?;
++    if input.agent_id.is_empty()
++        || input.agent_id.len() > 128
++        || !input.files.keys().eq(expected.keys())
++        || input.files.values().any(|s| s.contains('\0'))
++        || (repo.head_sequence == 0 && hashes(&input.files) != *expected)
++    {
++        return Err(INVALID);
++    }
++    let mut ids = Vec::new();
++    let result = async {
++        for (i, (path, source)) in input.files.iter().enumerate() {
++            // Ordinary intake supersedes pending proposals by the same agent.
++            // Retain original attribution separately from the per-file intake ID.
++            let p = serde_json::from_value::<ProposalCreate>(json!({
++                "agent_id":format!("{}#{i}",input.agent_id),"source_agent_id":input.agent_id,
++                "task_id":input.binding, "source":"other", "intent_type":"feature",
++                "base_head_id":repo.head_id, "base_head_sequence":repo.head_sequence,
++                "change_type":"full_file", "change_content":source, "affected_paths":[path],
++                "confidence_score":1.0, "requires_tests":true
++            }))
++            .map_err(|_| INVALID)?;
++            let (_, Json(proposal)) =
++                submit_proposal(Path(id.clone()), State(state.clone()), Json(p)).await?;
++            ids.push(proposal.proposal_id);
++        }
++        let request = PromotionRequest {
++            proposal_ids: ids.clone(),
++            skip_gates: vec![],
++            force: false,
++        };
++        request_promotion_inner_scalar(Path(id.clone()), State(state.clone()), Json(request)).await
++    }
++    .await;
++    if !matches!(&result, Ok(r) if r.success) {
++        sqlx::query("UPDATE aether_proposals SET status='REJECTED' WHERE repo_id=$1 AND id=ANY($2) AND status='PENDING'")
++            .bind(id).bind(ids).execute(&state.pool).await.map_err(map_pg_err)?;
++    }
++    result
++}
++
++fn hashes(files: &Files) -> Files {
++    files.iter().map(|(p, s)| (p.clone(), digest(s))).collect()
++}
++
++fn state_hash(files: &Files) -> String {
++    let mut h = Sha256::new();
++    for (p, s) in files {
++        h.update(p.as_bytes());
++        h.update([0]);
++        h.update(s.as_bytes());
++    }
++    format!("{:x}", h.finalize())
++}
++
++fn on_disk(root: &FsPath, files: &Files) -> bool {
++    files.iter().all(|(p, hash)| {
++        let path = root.join(p);
++        path.ancestors()
++            .take_while(|a| *a != root)
++            .all(|a| !a.is_symlink())
++            && std::fs::read(&path).is_ok_and(|data| digest(data) == *hash)
++    })
++}
++
++async fn read(
++    Path((repo, seq)): Path<(String, i64)>,
++    State(state): State<Arc<PgAppState>>,
++) -> Result<Json<Value>> {
++    enrolled(&state.pool, &repo).await?;
++    let row: (String,String,String,String) = sqlx::query_as(
++        "SELECT s.id,s.content_hash,s.storage_path,h.id FROM aether_snapshots s
++         JOIN aether_heads h ON h.snapshot_id=s.id AND h.repo_id=s.repo_id AND h.sequence=s.head_sequence
++         JOIN aether_repositories r ON r.id=h.repo_id WHERE r.id=$1 AND h.sequence=$2 AND r.description=$3"
++    ).bind(&repo).bind(seq).bind(setting("AETHER_BUNDLE_BINDING")?).fetch_optional(&state.pool).await
++        .map_err(map_pg_err)?.ok_or(Code::NOT_FOUND)?;
++    let policy = plan()?;
++    let expected = policy.expected(seq - 1)?;
++    let root = FsPath::new(&row.2);
++    if state_hash(expected) != row.1 {
++        return Err(Code::CONFLICT);
++    }
++    let mut files = Files::new();
++    for name in expected.keys() {
++        let text = std::fs::read_to_string(root.join(name)).map_err(|_| Code::CONFLICT)?;
++        if digest(&text) != expected[name] {
++            return Err(Code::CONFLICT);
++        }
++        files.insert(name.clone(), text);
++    }
++    Ok(Json(
++        json!({"repo":repo,"sequence":seq,"head_id":row.3,"snapshot_id":row.0,
++        "content_hash":row.1,"files":files}),
++    ))
++}
++
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Receipt {
++    binding: String,
++    repo: String,
++    snapshot: String,
++    files: Files,
++    state: String,
++    phase: String,
++    proof: Option<Proof>,
++}
++
++#[derive(Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Proof {
++    entry: String,
++    input: String,
++    verifier: String,
++    artifact: String,
++    verified: u64,
++    report: String,
++    checks: String,
++}
++
++// The host gate retains its raw verifier output outside the snapshot. Check that
++// evidence independently of the gate exit status and before any canonical write.
++fn proof_valid(p: &Plan, proof: &Proof, raw: &[u8], checks: &[u8]) -> bool {
++    if proof.entry != p.entry
++        || proof.input != p.candidate[&p.entry]
++        || proof.verifier != p.verifier
++        || !sha(&proof.artifact)
++        || proof.report != digest(raw)
++        || proof.checks != digest(checks)
++        || proof.verified == 0
++    {
++        return false;
++    }
++    let Ok(report) = serde_json::from_slice::<Value>(raw) else {
++        return false;
++    };
++    let Ok(tests) = serde_json::from_slice::<Vec<Value>>(checks) else {
++        return false;
++    };
++    let results = &report["verification-results"];
++    results["success"] == true
++        && results["errors"] == 0
++        && results["encountered-error"] == false
++        && results["encountered-vir-error"] == false
++        && results["is-verifying-entire-crate"] == true
++        && results["verified"].as_u64() == Some(proof.verified)
++        && p.required
++            .iter()
++            .all(|n| report["func-details"][n].is_object())
++        && tests.len() == p.commands.len()
++        && tests
++            .iter()
++            .zip(&p.commands)
++            .all(|(t, c)| t["exit"] == 0 && t["argv"] == json!(c))
++}
++
++pub(super) fn receipt(
++    repo: &Repository,
++    requested: &[String],
++    proposals: &[Proposal],
++    gates: &[GateResult],
++    snapshot: &str,
++    state: &str,
++    root: &FsPath,
++) -> bool {
++    let ([gate], Ok(p)) = (gates, plan()) else {
++        return false;
++    };
++    let Some(r) = gate
++        .stdout
++        .as_deref()
++        .and_then(|s| serde_json::from_str::<Receipt>(s).ok())
++    else {
++        return false;
++    };
++    let Ok(expected) = p.expected(repo.head_sequence) else {
++        return false;
++    };
++    let ids: BTreeSet<_> = proposals.iter().map(|v| &v.id).collect();
++    if !pinned(repo)
++        || ids.len() != expected.len()
++        || requested.len() != expected.len()
++        || ids != requested.iter().collect()
++        || !matches!(gate.status, GateStatus::Pass)
++        || gate.exit_code != Some(0)
++        || gate.gate_name != GATE
++        || gate.gate_command != setting("AETHER_BUNDLE_GATE").ok()
++        || gate.repo_id != repo.id
++        || gate.snapshot_id != snapshot
++        || gate.proposal_id.as_ref() != (ids.len() == 1).then(|| &proposals[0].id)
++        || r.repo != repo.id
++        || r.snapshot != snapshot
++        || Some(&r.binding) != repo.description.as_ref()
++        || r.state != state
++        || r.files != *expected
++        || state_hash(expected) != state
++        || !on_disk(root, expected)
++    {
++        return false;
++    }
++    let mut paths = BTreeSet::new();
++    for proposal in proposals {
++        let Ok([path]) = serde_json::from_str::<[String; 1]>(&proposal.affected_paths) else {
++            return false;
++        };
++        if proposal.repo_id != repo.id
++            || proposal.base_head_id != repo.head_id
++            || proposal.base_head_sequence != repo.head_sequence
++            || proposal.task_id != repo.description
++            || proposal.change_type != "full_file"
++            || expected.get(&path) != Some(&digest(&proposal.change_content))
++            || !paths.insert(path)
++        {
++            return false;
++        }
++    }
++    match (repo.head_sequence, r.phase.as_str(), r.proof) {
++        (0, "baseline", None) => true,
++        (1, "feature", Some(proof)) => {
++            let Ok(audit) = setting("AETHER_BUNDLE_AUDIT") else {
++                return false;
++            };
++            let dir = PathBuf::from(audit).join(snapshot);
++            let (Ok(raw), Ok(checks)) = (
++                std::fs::read(dir.join("verus.json")),
++                std::fs::read(dir.join("checks.json")),
++            ) else {
++                return false;
++            };
++            let Ok(command) = std::fs::read(dir.join("invocation.json")) else {
++                return false;
++            };
++            let Ok(call) = serde_json::from_slice::<Value>(&command) else {
++                return false;
++            };
++            let Ok(rows) = serde_json::from_slice::<Vec<Value>>(&checks) else {
++                return false;
++            };
++            proof_valid(&p, &proof, &raw, &checks)
++                && call["argv"]
++                    == json!([
++                        "verus",
++                        "--no-cheating",
++                        "--compile",
++                        "--output-json",
++                        "--crate-type=lib",
++                        "--crate-name",
++                        "candidate",
++                        "--edition=2021",
++                        p.entry
++                    ])
++                && call["exit"] == 0
++                && call["input"] == proof.input
++                && call["report"] == proof.report
++                && call["toolchain"] == p.verifier
++                && rows.iter().enumerate().all(|(i, row)| {
++                    ["stdout", "stderr"].iter().all(|stream| {
++                        std::fs::read(dir.join(format!("test-{i}.{stream}")))
++                            .is_ok_and(|bytes| row[*stream] == digest(bytes))
++                    })
++                })
++        }
++        _ => false,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn plan_fixture() -> Plan {
++        Plan {
++            version: 1,
++            baseline: Files::from([("lib.rs".into(), digest("old"))]),
++            candidate: Files::from([
++                ("lib.rs".into(), digest("new")),
++                ("tests.rs".into(), digest("test")),
++            ]),
++            entry: "lib.rs".into(),
++            verifier: digest("verifier"),
++            required: vec!["candidate::identity".into()],
++            commands: vec![vec!["test".into()]],
++            intent: digest("intent"),
++        }
++    }
++
++    #[test]
++    fn exact_path_set_and_revisions() {
++        let p = plan_fixture();
++        assert!(p.valid());
++        assert_eq!(p.expected(0), Ok(&p.baseline));
++        assert_eq!(p.expected(1), Ok(&p.candidate));
++        assert_eq!(p.expected(2), Err(Code::CONFLICT));
++        for name in [
++            "../escape",
++            "/outside",
++            "a//b",
++            ".aether_crdt_state.json",
++            "Lib.rs",
++            "lib.rs/b",
++        ] {
++            let mut bad = plan_fixture();
++            bad.candidate.insert(name.into(), digest("invalid"));
++            assert!(!bad.valid(), "accepted {name}");
++        }
++    }
++
++    #[test]
++    fn report_and_test_evidence_are_both_required() {
++        let p = plan_fixture();
++        let report = json!({
++            "verification-results": {"success":true,"errors":0,"verified":1,
++                "encountered-error":false,"encountered-vir-error":false,"is-verifying-entire-crate":true},
++            "func-details":{"candidate::identity":{}}
++        });
++        let tests = json!([{"argv":["test"],"exit":0}]);
++        let accepts = |r: &Value, t: &Value| {
++            let raw = r.to_string();
++            let tests = t.to_string();
++            let proof = Proof {
++                entry: p.entry.clone(),
++                input: digest("new"),
++                verifier: p.verifier.clone(),
++                artifact: digest("library"),
++                verified: 1,
++                report: digest(&raw),
++                checks: digest(&tests),
++            };
++            proof_valid(&p, &proof, raw.as_bytes(), tests.as_bytes())
++        };
++        assert!(accepts(&report, &tests));
++        for (field, bad) in [
++            ("success", json!(false)),
++            ("errors", json!(1)),
++            ("verified", json!(0)),
++            ("encountered-error", json!(true)),
++            ("encountered-vir-error", json!(true)),
++            ("is-verifying-entire-crate", json!(false)),
++        ] {
++            let mut changed = report.clone();
++            changed["verification-results"][field] = bad;
++            assert!(!accepts(&changed, &tests));
++            changed["verification-results"]
++                .as_object_mut()
++                .unwrap()
++                .remove(field);
++            assert!(!accepts(&changed, &tests));
++        }
++        let mut missing = report.clone();
++        missing["func-details"] = json!({});
++        assert!(!accepts(&missing, &tests));
++        assert!(!accepts(&report, &json!([])));
++        assert!(!accepts(&report, &json!([{"argv":["test"],"exit":1}])));
++        assert!(!accepts(&report, &json!([{"argv":["different"],"exit":0}])));
++    }
++}
+diff --git a/aether-rs/crates/services/src/promotion_orchestrator.rs b/aether-rs/crates/services/src/promotion_orchestrator.rs
+--- a/aether-rs/crates/services/src/promotion_orchestrator.rs
++++ b/aether-rs/crates/services/src/promotion_orchestrator.rs
+@@ -33,6 +33,8 @@
+ pub struct PromotionOrchestrator {
+     pub storage_root: PathBuf,
+     pub crdt_mode: Option<String>,
++    /// A sealed multi-file submission cannot degrade into individual winners.
++    pub require_complete_batch: bool,
+ }
+ 
+ impl PromotionOrchestrator {
+@@ -40,6 +42,7 @@
+         Self {
+             storage_root,
+             crdt_mode: None,
++            require_complete_batch: false,
+         }
+     }
+ 
+@@ -368,6 +371,11 @@
+             }
+         } else {
+             sequential_fallback = true;
++        }
++
++        if self.require_complete_batch && (sequential_fallback || included.len() != proposals.len()) {
++            let _ = std::fs::remove_dir_all(&temp_workspace);
++            return Err(OrchestrationError::BadRequest("Complete batch required".into()));
+         }
+ 
+         if sequential_fallback {
+@@ -766,8 +774,9 @@
+             idempotency_key: None,
+         };
+ 
++        let mut batch = [prop1, prop2];
+         let result = orchestrator
+-            .orchestrate_promotion(&repo, &[prop1, prop2], "", 0.9, std::collections::HashMap::new())
++            .orchestrate_promotion(&repo, &batch, "", 0.9, std::collections::HashMap::new())
+             .await
+             .unwrap();
+ 
+@@ -777,6 +786,21 @@
+         assert_eq!(result.superseded_proposals.len(), 1);
+         assert_eq!(result.superseded_proposals[0].0, "prop_2");
+         assert_eq!(result.superseded_proposals[0].1, "spatial_batching_exclusion");
++
++        // Strict batches cannot keep only the higher-priority proposal.
++        orchestrator.require_complete_batch = true;
++        assert!(matches!(
++            orchestrator.orchestrate_promotion(&repo, &batch, "", 0.9, Default::default()).await,
++            Err(OrchestrationError::BadRequest(_))
++        ));
++        // Disjoint edits must also fail together if only one file passes.
++        let mut repo = repo;
++        batch[1].affected_paths = r#"["rejected.py"]"#.into();
++        repo.gate_config = Some(r#"[{"name":"joint","command":"test ! -f rejected.py"}]"#.into());
++        assert!(matches!(
++            orchestrator.orchestrate_promotion(&repo, &batch, "", 0.9, Default::default()).await,
++            Err(OrchestrationError::BadRequest(_))
++        ));
+ 
+         let _ = std::fs::remove_dir_all(&temp_dir_path);
+     }
