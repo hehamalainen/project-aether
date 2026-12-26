@@ -84,9 +84,9 @@ def main():
     run(M / "batch.py", "--out", batch,
         *(f"{name}={binary}" for name, binary in binaries.items() if name != "baseline"), env=env)
     run(M / "facts.py", baseline, batch, env=env, save=out / "facts.json")
-    run(M / "retry_probe.py", out / "retry",
+    run(M / "retry_cold.py", out / "retry",
         *(f"{name}={binary}" for name, binary in binaries.items() if name not in drafts),
-        env=env, save=out / "retry.json")
+        "--out", out / "retry.json", env=env)
     if args.tokens:
         run(M / "compare.py", "--baseline", baseline, "--out", out / "analysis.json", batch, env=env)
         run(M / "brief.py", baseline, batch, env=env, save=out / "results.md")
