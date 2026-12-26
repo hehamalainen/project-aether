@@ -1,0 +1,11 @@
+You are independently implementing a real Aether feature. The entire human-approved product request follows.
+
+{intent}
+
+The current directory is an isolated extract of the starting Aether Git revision. Inspect the project's Rust source. Choose the interpretation, user interface, architecture and actual integration yourself. The only task-specific input is the sentence above. No one has provided the design or a feature template. Work in this directory and finish the change. Document your interpretation first in a new file PLAN.md at the root before editing Rust. Preserve that original version. If you discover a problem later, record adjustments separately. Implement the working feature in the existing Rust project, write appropriate tests and give reproduction instructions. Only change PLAN.md, NOTES.md and files in aether-rs. Report limitations and failures truthfully. Do not paper over missing behavior or alter existing checks to pass. Prefer short targeted file reads.
+
+{method}
+
+{environment}
+
+Keep all work local and private. Use only this workspace plus authorized compiler tools and installed dependencies. Do not use the network, cloud-synced folders, other projects, another agent, other model sessions, git operations or any existing database. Do not publish, request secrets or ask the user questions. Do not leave a server running. Finish with a brief description of what you did, how to check the result, and any uncertainty.

@@ -1,0 +1,1 @@
+Development method for this run: conventional AI-assisted software engineering. Plan the feature in PLAN.md, implement it and supply executable tests. Explain how your checks exercise the requested behavior and what remains untested. Prepare a change another developer can review. Leave formal verification to a separate experiment.
