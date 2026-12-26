@@ -1,0 +1,90 @@
+[
+  {
+    "round": 1,
+    "pool": "default",
+    "max_connections": 100,
+    "server_sha256": "48a540b9008b6451c766c9b7804f619813a3acc42c22ef6848de0d2d1a076796",
+    "exit": 101,
+    "submissions": 99,
+    "http500": 1,
+    "connection_errors": 14,
+    "pg_errors": 14
+  },
+  {
+    "round": 1,
+    "pool": "32",
+    "max_connections": 100,
+    "server_sha256": "48a540b9008b6451c766c9b7804f619813a3acc42c22ef6848de0d2d1a076796",
+    "exit": 0,
+    "submissions": 100,
+    "http500": 0,
+    "connection_errors": 0,
+    "pg_errors": 0
+  },
+  {
+    "round": 2,
+    "pool": "32",
+    "max_connections": 100,
+    "server_sha256": "48a540b9008b6451c766c9b7804f619813a3acc42c22ef6848de0d2d1a076796",
+    "exit": 0,
+    "submissions": 100,
+    "http500": 0,
+    "connection_errors": 0,
+    "pg_errors": 0
+  },
+  {
+    "round": 2,
+    "pool": "default",
+    "max_connections": 100,
+    "server_sha256": "48a540b9008b6451c766c9b7804f619813a3acc42c22ef6848de0d2d1a076796",
+    "exit": 101,
+    "submissions": 99,
+    "http500": 1,
+    "connection_errors": 14,
+    "pg_errors": 14
+  },
+  {
+    "round": 3,
+    "pool": "default",
+    "max_connections": 100,
+    "server_sha256": "48a540b9008b6451c766c9b7804f619813a3acc42c22ef6848de0d2d1a076796",
+    "exit": 0,
+    "submissions": 100,
+    "http500": 0,
+    "connection_errors": 0,
+    "pg_errors": 1
+  },
+  {
+    "round": 3,
+    "pool": "32",
+    "max_connections": 100,
+    "server_sha256": "48a540b9008b6451c766c9b7804f619813a3acc42c22ef6848de0d2d1a076796",
+    "exit": 0,
+    "submissions": 100,
+    "http500": 0,
+    "connection_errors": 0,
+    "pg_errors": 1
+  },
+  {
+    "round": 4,
+    "pool": "32",
+    "max_connections": 100,
+    "server_sha256": "48a540b9008b6451c766c9b7804f619813a3acc42c22ef6848de0d2d1a076796",
+    "exit": 0,
+    "submissions": 100,
+    "http500": 0,
+    "connection_errors": 0,
+    "pg_errors": 0
+  },
+  {
+    "round": 4,
+    "pool": "default",
+    "max_connections": 100,
+    "server_sha256": "48a540b9008b6451c766c9b7804f619813a3acc42c22ef6848de0d2d1a076796",
+    "exit": 0,
+    "submissions": 100,
+    "http500": 0,
+    "connection_errors": 0,
+    "pg_errors": 1
+  }
+]

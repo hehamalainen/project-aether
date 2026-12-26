@@ -101,6 +101,8 @@ To compare the complete default and PostgreSQL Rust test inventories on the base
 python3 -B "$D/suites.py" --out "$work/workspace-tests"
 ~~~
 
+The supplemental suite limits the test server to 32 database connections. The unmodified server defaults to 100. In the first clean-clone suite the original server submitted 99 of 100 proposals and subsequent servers timed out. The [controlled follow-up](records/replication/database-pool.json) reproduced the exhausted database on two of four runs at the default setting. All four runs with 32 server connections completed. The comparison used the same compiled test and server. No product setting, test expectation or receipt workload was changed. To try the original configuration, use a fresh directory and append `--arm baseline --upstream-pool` to the suite command. Timing and local limits can change the outcome.
+
 ## 3. Start a new author experiment
 
 First generate the four pristine workspaces without calling a model.

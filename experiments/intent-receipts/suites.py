@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess as sp
 import sys
 import tempfile
@@ -34,7 +35,7 @@ def test_names(text):
     return names
 
 
-def run(arm, directory, source, expected):
+def run(arm, directory, source, expected, upstream_pool):
     project = directory / arm
     checkout(arm, project, source)
     rust = project / "aether-rs"
@@ -51,11 +52,28 @@ def run(arm, directory, source, expected):
                AETHER_PG_LOOPBACK="1", CARGO_TARGET_DIR=str(target), CARGO_NET_OFFLINE="true",
                CARGO_PROFILE_DEV_DEBUG="0", CARGO_PROFILE_TEST_DEBUG="0", CARGO_INCREMENTAL="0")
 
+    # The unmodified server defaults to 100 connections. A fresh cluster here
+    # accepts 100 in total and integration tests also hold their own connections.
+    env.pop("DATABASE_MAX_CONNECTIONS", None)
+    if not upstream_pool:
+        env["DATABASE_MAX_CONNECTIONS"] = "32"
+    print("Server pool limit", env.get("DATABASE_MAX_CONNECTIONS", "upstream default"), flush=True)
+
     def record(label, command, **extra):
         output = directory / f"{arm}-{label}.log"
         print(arm, label, flush=True)
         with output.open("xb") as stream:
-            proc = sp.run(command, cwd=rust, env={**env, **extra}, stdout=stream, stderr=sp.STDOUT)
+            with sp.Popen(command, cwd=rust, env={**env, **extra}, stdout=stream,
+                          stderr=sp.STDOUT, start_new_session=True) as proc:
+                try:
+                    proc.wait()
+                finally:
+                    # An integration-test panic can skip the test's child-server cleanup.
+                    # Restrict termination to this command's private process group.
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
         if proc.returncode:
             raise RuntimeError(f"{label} exited with {proc.returncode}. Inspect {output}")
         if label in ("sqlite", "postgres"):
@@ -78,6 +96,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="New local output directory")
     parser.add_argument("--arm", action="append", choices=ARMS, help="Repeat to limit the suite")
+    parser.add_argument("--upstream-pool", action="store_true",
+                        help="Diagnostic run with the original pool size. May exhaust PostgreSQL connections.")
     args = parser.parse_args()
     directory = args.out.resolve()
     if directory.exists() or directory.is_relative_to(KIT.parents[1]) or os.geteuid() == 0:
@@ -87,7 +107,7 @@ def main():
     directory.mkdir(parents=True)
     files = initial_files()
     for arm in dict.fromkeys(args.arm or ARMS):
-        run(arm, directory, files, expected)
+        run(arm, directory, files, expected, args.upstream_pool)
 
 
 if __name__ == "__main__":

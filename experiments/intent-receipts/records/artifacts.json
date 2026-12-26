@@ -174,6 +174,7 @@
   "records/replication/batch/reviewed-reference.json.gz": "e3b8c5e409470c374cd96f8a32980bb183d03735395555e92ac98ffd04be3e8f",
   "records/replication/builds.json": "6029f9543068385ebc5cceb435f995c8fd9ad9954eaffce3810bf79ed1c567de",
   "records/replication/cli.json": "9b83b9c59ae56097627663ad74ee57a979164adcd7e2adfd49bf85bdf6b27026",
+  "records/replication/database-pool.json": "88df0444501818f1fcfdc19d2be060110c4898ad5f565492c7dce6793d9e1874",
   "records/replication/facts.json": "ffbc4381043df077fc72c5f9dcd721764da570d3537e587110b2c007b7649718",
   "records/replication/resolved/build.json": "701214f538ea8804ce3855a2e64df3746c0f7d2dc0ee14cbe9e041bd0b9ee1df",
   "records/replication/resolved/run.json.gz": "d6ae25b852350c1736713accb668cd7b0f17e7a5b2ce77518a2025ae9a914492",
