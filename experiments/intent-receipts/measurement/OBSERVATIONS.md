@@ -35,4 +35,10 @@ The collector probes the fixed evidence route for every lookup. For the `made_it
 
 A 404 on an unsupported dedicated route is distinct from losing promotion evidence. The report separately records availability inline, via the advertised path, and in the legacy list. Unlinked evidence remains unlinked even when the diagnostic list can locate it. A proposal with no durable promotion can have a valid proposal-only bundle. This is insufficient to reconstruct a transient failed attempt. The bundle check covers the records observable in the frozen experiment and makes no completeness claim about other tables.
 
-Token costs count UTF-8 response body text with the frozen encoding. HTTP framing, request strings, timing, agent generation and billing are outside the measure. Evidence replies may contain generated paths to snapshots in the disposable test cluster. The archives preserve those synthetic values so counts are replayable.
+Token costs count UTF-8 response body text with the frozen encoding. HTTP framing, request strings, timing, agent generation and billing are outside the measure. The original capture archives preserve the synthetic fixture values.
+
+## Replay the portable copies
+
+For a compact table, run `python3 -B brief.py BASELINE.json.gz BATCH_DIR` with the actual archive and batch paths. Append additional batch directories to compare revisions. The command performs the full audit in a temporary directory, prints the table to standard output and sends progress to standard error. Use `compare.py` above to retain the per-answer report.
+
+The portable archives omit the machine's temporary storage root from optional evidence. [portable.py](portable.py) creates separate copies and changes only the prefix of generated `storage_path` fields in the direct and expanded evidence responses to `fixture://lab/`. The original requests, short replies, control replies and database observations remain unchanged. The batch index lists both SHA-256 values and the substitution count for each affected archive. The conversion checks the token count of every affected response and stops if a substitution changes it. All published counts reproduce from these portable copies.
