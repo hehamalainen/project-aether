@@ -93,6 +93,14 @@ The [driver](replicate.py) rebuilds the selected versions, starts Aether's exper
 "$py" -B "$D/compare_run.py" "$work/trial"
 ~~~
 
+An original Google draft test changed outcome in the [clean-clone repeat](REPEAT.md). The current command reports this separately and rejects any previously unseen pattern. To demand the exact first result, run the stricter check below on a trial with drafts. This deliberately returns a failure if the draft now passes instead of producing the original error. The second command repeats the same selection 20 times and preserves the logs.
+
+~~~sh
+"$py" -B "$D/compare_run.py" "$work/trial" --strict-drafts
+"$py" -B "$D/repeat_draft.py" --build "$work/trial/builds/google-conventional" \
+  --out "$work/draft-runs" --runs 20
+~~~
+
 The real CLI demonstration runs a separate live scalar repository. A required gate fails, the same proposal succeeds when the missing input appears, and a second proposal moves the head. All three lookups retrieve the earlier failure log. The first landing stays at revision 1. The public study CLI supports `receipt --repo REPO --proposal-id ID`, `--json` and `--evidence`. Its server URL includes `/v1`.
 
 To compare the complete default and PostgreSQL Rust test inventories on the baseline and both repairs, run the additional suite with cached dependencies and Clippy installed.

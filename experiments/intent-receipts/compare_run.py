@@ -10,6 +10,7 @@ import sys
 
 from rebuild import ARMS, KIT, digest
 from transcript import summary
+from repeat_draft import ARM as VARIABLE_DRAFT, result as draft_result, signature
 
 sys.path.insert(0, str(KIT / "measurement"))
 from facts import run as recorded_facts  # noqa: E402
@@ -26,7 +27,7 @@ def read(path):
     return json.loads(gzip.decompress(raw) if path.suffix == ".gz" else raw)
 
 
-def compare(root: Path, expected_arms=None):
+def compare(root: Path, expected_arms=None, strict_drafts=False):
     differences = []
 
     def same(label, obtained, expected):
@@ -73,6 +74,22 @@ def compare(root: Path, expected_arms=None):
             checks = read(root / "builds" / name / "checks.json")
             earlier = read(RECORDS / "replication/builds.json")[name]
             for field in ("tests", "proof", "pg", "sqlite"):
+                if name == VARIABLE_DRAFT and field == "tests":
+                    # Preserve the strict original criterion as an explicit option.
+                    # Only the complete observed test signatures qualify for a
+                    # descriptive repeat. No new failure or missing test qualifies.
+                    record = read(RECORDS / "replication/draft-variation.json")
+                    log = (root / "builds" / name / "tests.log").read_bytes()
+                    measured = draft_result(log, checks[field]["exit"])
+                    for key in ("passed", "failed", "ignored"):
+                        same(f"test count {key}", checks[field][key], len(measured[key]))
+                    if signature(measured) not in [signature(row) for row in record["runs"]]:
+                        differences.append("unobserved test result in " + name)
+                    print("VARIABLE DRAFT", name, "exit", measured["exit"], "passed",
+                          len(measured["passed"]), "failures", measured["failed"])
+                    if strict_drafts:
+                        same("original draft tests", signature(measured), signature(record["previous"]))
+                    continue
                 same(f"build {name} {field}", checks.get(field), earlier.get(field))
     if (root / "analysis.json").exists():
         old = read(MEASURED / "analysis.json.gz")["arms"]
@@ -88,12 +105,13 @@ def compare(root: Path, expected_arms=None):
                   "recorded", f'{reference["matched_reduction_pct"]:.2f}%')
     if differences:
         raise ValueError("Replication differed on " + ", ".join(differences))
-    print("Matched the recorded outcomes for", len(arms), "versions and their baseline.")
+    print("Matched the recorded promotion and lookup outcomes for", len(arms), "versions and their baseline.")
     print("This comparison includes original failures. IDs and fresh token totals can differ.")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("run", type=Path)
+    p.add_argument("--strict-drafts", action="store_true", help="Require the exact first draft test outcome")
     opt = p.parse_args()
-    compare(opt.run.resolve(strict=True))
+    compare(opt.run.resolve(strict=True), strict_drafts=opt.strict_drafts)

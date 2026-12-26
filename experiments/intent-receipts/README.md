@@ -61,7 +61,9 @@ The reviewed receipts were shorter. A local filter that forwarded just the recov
 
 A separate long-history check asked about the first change after 101 revisions. The bounded lists used 78,548 tokens and missed it. The repaired verified receipt identified revision 1 in 122 tokens. That comparison and 12 missing or foreign IDs are outside the 66-query totals.
 
-[All eight versions](records/measurements/RESULTS.md) · [Second capture of the first six, plus the first two repairs](records/replication/RESULTS.md) · [Real CLI output](records/replication/cli.json)
+A [clean-clone repeat](REPEAT.md) rebuilt the same eight versions from Git. The reviewed repair reduced response tokens by 85.70% and the verified repair by 82.27%. The promotion outcomes and gate findings held. One original draft test changed result and the first strict comparison exited nonzero. Eleven of 20 additional runs of that draft passed.
+
+[All eight versions](records/measurements/RESULTS.md) · [Second capture of the first six, plus the first two repairs](records/replication/RESULTS.md) · [Clean-clone measurements](records/bundle-run/RESULTS.md) · [Real CLI output](records/replication/cli.json)
 
 ## What is actually proved?
 

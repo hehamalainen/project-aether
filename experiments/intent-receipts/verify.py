@@ -36,6 +36,7 @@ R = KIT / "records"
 A = R / "measurements"
 OLD = (A / "initial-public", A / "revised-public")
 REPEAT = R / "replication"
+BUNDLE_RUN = R / "bundle-run"
 REPAIRS = ("review-repair", "formal-repair")
 FIRST = ("reviewed", "resolved")
 PY = [sys.executable, "-B"]
@@ -249,8 +250,8 @@ def check_repeat(root, observations):
               value["retained_with_stderr"], "/ 18, unrelated logs", value["foreign_gate_visible"])
 
 
-def check_cli_and_suites():
-    demo = read(REPEAT / "cli.json")
+def check_cli_and_suites(folder):
+    demo = read(folder / "cli.json")
     binary = read(REPEAT / "builds.json")["formal-repair"]
     for field in ("cli_sha256", "server_sha256"):
         require(binary[field] == demo[field], "CLI trial used different binaries")
@@ -276,6 +277,60 @@ def check_cli_and_suites():
     print("CLI failure, retry and historical revision match. Workspace test inventories match.")
 
 
+def check_bundle_run(root, observations):
+    folder = BUNDLE_RUN
+    manifest = read(folder / "manifest.json")
+    commit = manifest["study_commit"]
+    require(commit == "c361864ac1b87b4431c1b16083cec6367c6c35cc", "wrong replication revision")
+    git("merge-base", "--is-ancestor", commit, "HEAD")
+    for path in (KIT / "rebuild.py", KIT / "replicate.py",
+                 KIT / "cli_demo.py", KIT / "promotion/proof-bundle.patch",
+                 M / "retry_cold.py", M / "facts.py", M / "compare.py"):
+        require(git("show", f"{commit}:{path.relative_to(REPO).as_posix()}") == path.read_bytes(),
+                "changed clean-clone input " + path.name)
+    # The original comparison exited on a changed draft test outcome. Later
+    # diagnostic reporting preserves strict comparison and identifies variation.
+    recorded = read(REPEAT / "draft-variation.json")
+    require(recorded["patch_sha256"] == sha(KIT / "authors/google-conventional/source.patch")
+            and recorded["previous"]["exit"] == 101 and recorded["bundle"]["exit"] == 0,
+            "original comparison did not encounter the documented difference")
+    attempts = recorded["runs"]
+    require([a["trial"] for a in attempts] == list(range(1, 21))
+            and sum(a["exit"] == 0 for a in attempts) == 11
+            and sum(a["empty_reply_at_submission"] for a in attempts) == 7
+            and sum(a["commit_503"] for a in attempts) == 3, "draft variation changed")
+    print("Google conventional draft varied. 11 of 20 repeats passed. Both outcomes preserved.")
+    observed = recorded_facts(folder / "baseline.json.gz", [folder / "batch"])
+    require(observed == read(folder / "facts.json") == observations, "third capture outcome drift")
+    trials = retry_report(folder / "retry")
+    previous = read(A / "retry.json")
+    require(trials == read(folder / "retry.json") == previous, "retry results disagree on repeat")
+    builds = read(REPEAT / "builds.json")
+    require(manifest["servers"] == {k: v["server_sha256"] for k, v in builds.items()},
+            "different server inventory")
+    for entry in read(folder / "batch/index.json"):
+        path = folder / "batch" / entry["file"]
+        meta = json.loads(gzip.decompress(path.read_bytes()))["metadata"]
+        require(meta["server_sha256"] == manifest["servers"][entry["arm"]], "wrong repeated binary")
+        require(sha(path) != sha(REPEAT / "batch" / entry["file"]), "reused measurements")
+    baseline = folder / "baseline.json.gz"
+    info = json.loads(gzip.decompress(baseline.read_bytes()))["metadata"]
+    require(info["server_sha256"] == manifest["servers"]["baseline"]
+            and sha(baseline) != sha(REPEAT / "baseline.json.gz"), "baseline collision")
+    for name in trials:
+        f = name + ".json.gz"
+        require(sha(folder / "retry" / f) != sha(A / "retry" / f), "duplicate retry capture")
+    for name in ("resolved", "formal-repair"):
+        source = read(R / "promotions" / name / "summary.json")
+        result = restore(folder / name, root / ("repeat-" + name))
+        require(all(result[key] == source[key] for key in ("intent_sha256", "feature_sha256",
+                    "binding_sha256", "candidate_files", "revision", "http", "verus"))
+                and result["repo"] != source["repo"] and result["head"] != source["head"],
+                "replication failed for " + name)
+    check_cli_and_suites(folder)
+    print("Clean-clone reproduction matched on all eight versions, 17 captures and five retry runs")
+
+
 def check_data(root, opt):
     baseline = A / "baseline.json.gz"
     batches = [*OLD, A / "repaired-public"]
@@ -291,12 +346,15 @@ def check_data(root, opt):
               result["explicit_failed_gate_record"], "/ 6 failed gate records,",
               "matched decisions", pair["matched_promotion_state"])
     check_repeat(root, observations)
-    check_cli_and_suites()
+    check_cli_and_suites(REPEAT)
+    check_bundle_run(root, observations)
     if opt.tokens:
         replay_tokens(root, "first", baseline, OLD, A / "first-analysis.json.gz")
         replay_tokens(root, "combined", baseline, batches, A / "analysis.json.gz")
         replay_tokens(root, "replication", REPEAT / "baseline.json.gz", [REPEAT / "batch"],
                       REPEAT / "analysis.json.gz")
+        replay_tokens(root, "clean-clone", BUNDLE_RUN / "baseline.json.gz", [BUNDLE_RUN / "batch"],
+                      BUNDLE_RUN / "analysis.json.gz")
 
 
 def main():

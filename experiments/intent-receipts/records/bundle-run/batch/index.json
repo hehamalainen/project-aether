@@ -1,0 +1,132 @@
+[
+  {
+    "arm": "reviewed",
+    "client": "reference",
+    "file": "reviewed-reference.json.gz",
+    "status": "ok",
+    "sha256": "ecae96b08b7cea66cc3cbac6b66f41429f0ee5e94ab5e535f66bf6a9317dcd7b"
+  },
+  {
+    "arm": "reviewed",
+    "client": "candidate",
+    "file": "reviewed-candidate.json.gz",
+    "status": "ok",
+    "sha256": "34c187066698071dba12e7fa05e5246670cc7eb47dc9ee80e5fbf96efb526488",
+    "original_sha256": "229d97a8f3b99af5a2a719f81b93c18569f9eea8d766e70237d15d1bd5534e3d",
+    "snapshot_roots_replaced": 34,
+    "replacement_uri": "fixture://lab/"
+  },
+  {
+    "arm": "review-repair",
+    "client": "reference",
+    "file": "review-repair-reference.json.gz",
+    "status": "ok",
+    "sha256": "9f9fb4d28b6c9af114edcde147c10138bbcd04ab7ca30fa218b29ea727ffe155"
+  },
+  {
+    "arm": "review-repair",
+    "client": "candidate",
+    "file": "review-repair-candidate.json.gz",
+    "status": "ok",
+    "sha256": "863aa20b3f6299d7b845804747f3bc601123953d0aa8bc8b9d28bf2af51d2fed",
+    "original_sha256": "db7f324589c56f86473430b6cc59535a6fa859b4d5174a7531a1cf4fbf8ad526",
+    "snapshot_roots_replaced": 34,
+    "replacement_uri": "fixture://lab/"
+  },
+  {
+    "arm": "codex-conventional",
+    "client": "reference",
+    "file": "codex-conventional-reference.json.gz",
+    "status": "ok",
+    "sha256": "0562dcd28c9d9dc151aadf48a3e7c40dbe980294be29d4c13fd08855e4df2455"
+  },
+  {
+    "arm": "codex-conventional",
+    "client": "candidate",
+    "file": "codex-conventional-candidate.json.gz",
+    "status": "ok",
+    "sha256": "158d194f6a91b94672731969db42c79cba2864d6de6d97cd43e7843d037a3607"
+  },
+  {
+    "arm": "codex-verified",
+    "client": "reference",
+    "file": "codex-verified-reference.json.gz",
+    "status": "ok",
+    "sha256": "f9b18d370881b3698c22572b3f1921cece3fee0e57296aa027f2709161b15fa7"
+  },
+  {
+    "arm": "codex-verified",
+    "client": "candidate",
+    "file": "codex-verified-candidate.json.gz",
+    "status": "ok",
+    "sha256": "d0829dc2da9c8d1bc6ed4ac038ff7cd51395f9aefbc992d07d7d82a425b7653f"
+  },
+  {
+    "arm": "google-conventional",
+    "client": "reference",
+    "file": "google-conventional-reference.json.gz",
+    "status": "ok",
+    "sha256": "1c9c48389c9067f2aa13310cfd2788f6a83bc8f55a35b6145bccf702740ccc1e"
+  },
+  {
+    "arm": "google-conventional",
+    "client": "candidate",
+    "file": "google-conventional-candidate.json.gz",
+    "status": "ok",
+    "sha256": "f32004fe2b3de0440cc6db5874932c775648a5232e14ede8548eea222d98f79d",
+    "original_sha256": "a654b9371d3c8b947c03e88483851bfaf5df1b83caa4d25625657b294a03869b",
+    "snapshot_roots_replaced": 68,
+    "replacement_uri": "fixture://lab/"
+  },
+  {
+    "arm": "google-verified",
+    "client": "reference",
+    "file": "google-verified-reference.json.gz",
+    "status": "ok",
+    "sha256": "8dff6a6d9a324c37a4ef0d6a42677c972818207b01f50747dcfdb8b5ade4bd36"
+  },
+  {
+    "arm": "google-verified",
+    "client": "candidate",
+    "file": "google-verified-candidate.json.gz",
+    "status": "ok",
+    "sha256": "75c0bce1b6926c1f035b6a741466652462a0ad449a2c1521492e1badb104ff4a",
+    "original_sha256": "d5721d3f29524adebda9af87505997393d6345d246d60ddcf9ef18e00db70577",
+    "snapshot_roots_replaced": 68,
+    "replacement_uri": "fixture://lab/"
+  },
+  {
+    "arm": "resolved",
+    "client": "reference",
+    "file": "resolved-reference.json.gz",
+    "status": "ok",
+    "sha256": "366c135be5f9ffdd5ad5c54bcf60f3cc6895d28b371db659d78131cbfb52d560"
+  },
+  {
+    "arm": "resolved",
+    "client": "candidate",
+    "file": "resolved-candidate.json.gz",
+    "status": "ok",
+    "sha256": "d76d614f2079c3a1d0f344288062b7c9ec78ddbbdc3525072c00ab5490f928bd",
+    "original_sha256": "e196ea151e8c8ccd2c32af6652b69ccc14c5d22aadb7f4fac1a427744ff663dd",
+    "snapshot_roots_replaced": 86,
+    "replacement_uri": "fixture://lab/"
+  },
+  {
+    "arm": "formal-repair",
+    "client": "reference",
+    "file": "formal-repair-reference.json.gz",
+    "status": "ok",
+    "sha256": "f5d537d673e0e8bfa39d6fcc3f667139b5accdc7e706abf884081ccc92729670"
+  },
+  {
+    "arm": "formal-repair",
+    "client": "candidate",
+    "file": "formal-repair-candidate.json.gz",
+    "status": "ok",
+    "sha256": "3e913d67bb25ff07910854a3a8f803bd1222dd0951c83989af16ddc0aa56eb1c",
+    "original_sha256": "b4dfc74eda6dd3c993e620976f5cf0a695c54236e8350dce5ce597adf5a89fd4",
+    "snapshot_roots_replaced": 86,
+    "replacement_uri": "fixture://lab/"
+  }
+]

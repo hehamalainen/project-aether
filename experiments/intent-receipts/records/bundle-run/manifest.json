@@ -1,0 +1,18 @@
+{
+  "additional_retry_captures": 5,
+  "bundle_sha256": "8d7f7dd5d64d2ffa6345180b5003c4f790b61fca02828a3da60e02558480a7ed",
+  "captures": 17,
+  "lookup_runs": 7,
+  "servers": {
+    "baseline": "591f5bf3fd8bc9623848ac62211f13c2ad5cadcc062366758ca2120988df7e67",
+    "codex-conventional": "0b11422972adb3df9b9125610790575c07e2b80a42e2161e78adc70a109f2c94",
+    "codex-verified": "7e34e81a99b394d11ccbea381f3da51f5d255205fd2de31a74ab3f5fb9b6a348",
+    "formal-repair": "8dca0ad1a11fccb3fde660e7c0d29153f5568f25f5a07ebe64073fa52cc15ba5",
+    "google-conventional": "b904c0bdd87020756d61c8ae23c8bf5aa128f748fbe7ad19ea6b6ca458fee6e1",
+    "google-verified": "3417a560030e4c10f52d8141eec93a83f881ed6211446b478ae6363ad8ec09d0",
+    "resolved": "7841b97352ae997862b1c063de963abe073c4871457ab9ac4be221cb3a888634",
+    "review-repair": "8afa4077e22ba35ed50e03bc9ae0cdff0175721ec3ca64ac70517e9c6c77ac0d",
+    "reviewed": "9cdcee449188763efef015e4e7f353800470ff65d63b3d201be2b5824878c5e0"
+  },
+  "study_commit": "c361864ac1b87b4431c1b16083cec6367c6c35cc"
+}

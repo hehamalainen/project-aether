@@ -1,0 +1,469 @@
+{
+  "bundle": {
+    "commit_503": false,
+    "empty_reply_at_submission": false,
+    "exit": 0,
+    "failed": [],
+    "ignored": [],
+    "passed": [
+      "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+      "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+      "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+      "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+      "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+      "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+      "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+      "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+      "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+      "tests::test_cli_parses_receipt_subcommand",
+      "tests::test_format_short_receipt_promoted",
+      "tests::test_format_short_receipt_rejected"
+    ],
+    "test_log_sha256": "7c737e544b8f27f200f48abbcff358506b9da61bf2b5916e39e20ec09746464f"
+  },
+  "patch_sha256": "5f9748d38d9b4871bf464ea768f51a9bf67c617be5c88ed27c708313150391a8",
+  "previous": {
+    "commit_503": false,
+    "empty_reply_at_submission": true,
+    "exit": 101,
+    "failed": [
+      "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection"
+    ],
+    "ignored": [],
+    "passed": [
+      "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+      "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+      "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+      "tests::test_cli_parses_receipt_subcommand",
+      "tests::test_format_short_receipt_promoted",
+      "tests::test_format_short_receipt_rejected"
+    ],
+    "test_log_sha256": "0893fddd8636ae6a79f1c7bc5126e489069989ffd41b06b4ad2da516d288d40a"
+  },
+  "runs": [
+    {
+      "commit_503": true,
+      "empty_reply_at_submission": false,
+      "exit": 101,
+      "failed": [
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node"
+      ],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "25aa6aa488561b38ddc4f557c9c0ea494fb947ffdd752ae51816c18c8463a76b",
+      "trial": 1
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "f10c6e390b4309ac5bb6f96157e5b7d5ed747fd4879f8f612be51157cd403ea8",
+      "trial": 2
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": true,
+      "exit": 101,
+      "failed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection"
+      ],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "50c8eb1a3019b50716ed012c3d70c4fa7bddcff2601cb04251914b6824448409",
+      "trial": 3
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "ef320e97a4d7ae0d087d170e736624310916ddd22e8006b7e796505207991349",
+      "trial": 4
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": true,
+      "exit": 101,
+      "failed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection"
+      ],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "dcdcccf4d6640953b4bf9895c377820cdcd443574dcf1f864c647c843de98b42",
+      "trial": 5
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "308b961eaf06da8de62768ca20a7e1b2ba0738ebaeb3c5299674d3e244e4c45d",
+      "trial": 6
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "78e03fab2087e5f7172e50d10b6b9e4e04d12b1044b2ca2c08b2c8ea1f360d01",
+      "trial": 7
+    },
+    {
+      "commit_503": true,
+      "empty_reply_at_submission": true,
+      "exit": 101,
+      "failed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node"
+      ],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "a2c856680f3da5bca93b01b46f7a942764fd4b5fcb2992e5c033285a347b2805",
+      "trial": 8
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": true,
+      "exit": 101,
+      "failed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection"
+      ],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "3b4bb2d5be22e792a942e910e1f7558472c21b7b75053422e4edce4aaaa471a3",
+      "trial": 9
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "0643e7fde2670ad4d3c7670db9699d18d5eb31ed8ad1df3e447cfc7eca98431c",
+      "trial": 10
+    },
+    {
+      "commit_503": true,
+      "empty_reply_at_submission": false,
+      "exit": 101,
+      "failed": [
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node"
+      ],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "76cca17ef57d0dbf5af96a52b88ca8b790a28f0226b797dd35b49f2bc968a7d2",
+      "trial": 11
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "b6538a4e454b2097c151cf6be1a9eb66ef4ccc49763f651cfe3ff4a791e65996",
+      "trial": 12
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": true,
+      "exit": 101,
+      "failed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection"
+      ],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "9c4c1d1d16ecc5aa94248182758d4c32110f326f2985036de03bf32d0ee6041a",
+      "trial": 13
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": true,
+      "exit": 101,
+      "failed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection"
+      ],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "122fe19915997834c7080b4c22fd28b0c6c92a3e86154f3e72705f09fb1ca534",
+      "trial": 14
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "185a759a7ad1d3430cbbb43db45c5a6751d06306d4636a7a7f79035933572ca5",
+      "trial": 15
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "09efa7bccf62e0461f26f8c99f46e798b28de24abfe082fb4b299b3e1092868e",
+      "trial": 16
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "72a490866ece176c2d1aeddbcf6e97c4944290629980f46887326ff843ba7416",
+      "trial": 17
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "7346e40d1c318f56cfe37376a9210fb7fddaff8416d008a0a8e561e5e428dc21",
+      "trial": 18
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": true,
+      "exit": 101,
+      "failed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection"
+      ],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "ed9e2a7ca773f2d80993547930d76616b172388f05cb30837818d9366053f243",
+      "trial": 19
+    },
+    {
+      "commit_503": false,
+      "empty_reply_at_submission": false,
+      "exit": 0,
+      "failed": [],
+      "ignored": [],
+      "passed": [
+        "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection",
+        "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node",
+        "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion",
+        "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence",
+        "receipt_service::tests::test_assemble_pending_receipt_with_and_without_prior_failed_attempt",
+        "receipt_service::tests::test_assemble_promoted_receipt_is_short_and_points_to_full_evidence",
+        "receipt_service::tests::test_assemble_rejected_receipt_with_gate_outcome_and_full_logs",
+        "receipt_service::tests::test_assemble_superseded_receipt_from_conflict_set_and_metric_event",
+        "receipt_service::tests::test_sqlite_receipt_service_roundtrip_and_isolation",
+        "tests::test_cli_parses_receipt_subcommand",
+        "tests::test_format_short_receipt_promoted",
+        "tests::test_format_short_receipt_rejected"
+      ],
+      "test_log_sha256": "7346e40d1c318f56cfe37376a9210fb7fddaff8416d008a0a8e561e5e428dc21",
+      "trial": 20
+    }
+  ]
+}
