@@ -1,0 +1,39 @@
+{
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "error_excerpt": [
+    "called `Result::unwrap()` on an `Err` value: reqwest::Error { kind: Decode, source: Error(\"EOF while parsing a value\", line: 1, column: 0) }"
+  ],
+  "name": "google-conventional",
+  "patch_sha256": "5f9748d38d9b4871bf464ea768f51a9bf67c617be5c88ed27c708313150391a8",
+  "pg": {
+    "exit": 0
+  },
+  "restricted_environment_tests": {
+    "exit": 101,
+    "failed": 4,
+    "ignored": 0,
+    "passed": 3
+  },
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+  "server_sha256": "b904c0bdd87020756d61c8ae23c8bf5aa128f748fbe7ad19ea6b6ca458fee6e1",
+  "sqlite": {
+    "exit": 0
+  },
+  "sqlite_sha256": "66c2431d23fcc4ef877223b2bfe750c210c677b4d1828d4e86ce2232a89d86b5",
+  "test_log_sha256": "6538cdfd270270614328d3e8d6f87e809de09a5f519a38f9618ce5bfc08f3d94",
+  "test_names_and_outcomes": [
+    "tests::test_cli_parses_receipt_subcommand ... ok",
+    "tests::test_format_short_receipt_promoted ... ok",
+    "tests::test_format_short_receipt_rejected ... ok",
+    "receipt_http_tests::test_http_receipt_batch_overlap_superseding_and_partial_gate_rejection ... FAILED",
+    "receipt_http_tests::test_http_receipt_commit_promotion_with_conflict_resolution_and_op_node ... ok",
+    "receipt_http_tests::test_http_receipt_gate_failure_preserves_full_evidence_without_changing_promotion ... ok",
+    "receipt_http_tests::test_http_receipt_lifecycle_pending_to_promoted_and_evidence ... ok"
+  ],
+  "tests": {
+    "exit": 101,
+    "failed": 1,
+    "ignored": 0,
+    "passed": 6
+  }
+}

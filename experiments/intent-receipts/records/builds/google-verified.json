@@ -1,0 +1,67 @@
+{
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "diagnostic": "struct literals are not allowed here; try surrounding the struct literal with parentheses\n   --> aether-rs/crates/services/verus/receipt_verify.rs:767:13\n    |\n767 | /             KernelEventSignals {\n768 | |                 has_gate_failed_event,\n769 | |                 has_apply_failed_event,\n770 | |                 has_overlap_or_conflict_event,\n771 | |                 superseded_winner_id,\n772 | |             } == spec_scan_event_signals_prefix(events@, proposal_id, i as int),\n    | |_____________^\n\nerror: aborting due to 1 previous error",
+  "name": "google-verified",
+  "patch_sha256": "1ee616fd5c77d5acb1e6e5c2dbfd6b0c701e96cfb03d145b0a18587d71e599dc",
+  "pg": {
+    "exit": 0
+  },
+  "proof": {
+    "errors": 0,
+    "exit": 1,
+    "is-verifying-entire-crate": true,
+    "success": false,
+    "verified": 0
+  },
+  "restricted_environment_tests": {
+    "exit": 101,
+    "failed": 1,
+    "ignored": 0,
+    "passed": 2
+  },
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+  "server_sha256": "3417a560030e4c10f52d8141eec93a83f881ed6211446b478ae6363ad8ec09d0",
+  "sqlite": {
+    "exit": 0
+  },
+  "sqlite_sha256": "a6af99433d9ed8fdb7e529f49793aab7ddce36cf3d8c58e3eca88cc01d07ab60",
+  "test_log_sha256": "e6158f460d0ecd01dab8c8830a87f0ed559039a24b92c7b0d5b8dbb46224d76a",
+  "test_names_and_outcomes": [
+    "tests::test_build_receipt_url ... ok",
+    "tests::test_format_receipt_text_promoted_and_not_promoted ... ok",
+    "receipt_http_tests::test_receipt_http_endpoints_end_to_end_and_non_interference ... ok",
+    "receipt_core::tests::test_exhaustive_receipt_decision_invariants ... ok",
+    "receipt_core::tests::test_scanners_and_end_to_end_pipeline ... ok",
+    "receipt_core::tests::test_verus_kernel_body_parity ... ok",
+    "receipt_service::tests::sqlite_integration_tests::test_non_promoted_lifecycle_reasons_and_uppercase_events ... ok",
+    "receipt_service::tests::sqlite_integration_tests::test_promoted_receipt_current_and_historical_with_batch_gates ... ok",
+    "receipt_service::tests::test_classify_event_reason_variants ... ok"
+  ],
+  "tests": {
+    "exit": 0,
+    "failed": 0,
+    "ignored": 0,
+    "passed": 9
+  },
+  "verus_report": {
+    "func-details": {},
+    "verification-results": {
+      "encountered-error": true,
+      "encountered-vir-error": false,
+      "errors": 0,
+      "is-verifying-entire-crate": true,
+      "success": false,
+      "verified": 0
+    },
+    "verus": {
+      "commit": "f1166c42c3decd42c1cca2916ef2880d27cfb7d9",
+      "platform": {
+        "arch": "aarch64",
+        "os": "macos"
+      },
+      "profile": "release",
+      "toolchain": "1.94.0-aarch64-apple-darwin",
+      "version": "0.2026.04.12.f1166c4"
+    }
+  }
+}

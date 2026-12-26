@@ -1,0 +1,31 @@
+{
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "name": "codex-conventional",
+  "patch_sha256": "d8b55bfb328b61044adcb3b46c3a8302838f0546d202b36a5cbf9dc4194c0653",
+  "pg": {
+    "exit": 0
+  },
+  "restricted_environment_tests": {
+    "exit": 0,
+    "failed": 0,
+    "ignored": 0,
+    "passed": 2
+  },
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+  "server_sha256": "0b11422972adb3df9b9125610790575c07e2b80a42e2161e78adc70a109f2c94",
+  "sqlite": {
+    "exit": 0
+  },
+  "sqlite_sha256": "814a9beb6b344d2ace22d1d5a54e22107c64c4cee250cac1f3030a2e49a49abf",
+  "test_log_sha256": "aec20b798a076a4fc274a3a8c56f9f937db7dfe25fbdb61d93b9481319948889",
+  "test_names_and_outcomes": [
+    "security_tests::test_receipt_membership_uses_stored_proposal_lists ... ok",
+    "security_tests::test_receipt_pending_reason_is_explicit ... ok"
+  ],
+  "tests": {
+    "exit": 0,
+    "failed": 0,
+    "ignored": 0,
+    "passed": 2
+  }
+}

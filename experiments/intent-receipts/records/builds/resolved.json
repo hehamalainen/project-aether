@@ -1,0 +1,27 @@
+{
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "name": "resolved",
+  "patch_sha256": "22e43c3920535681b929e23fb1e2a79e7d6a9dc97af7eef17635b073f8511cf8",
+  "pg": {
+    "exit": 0
+  },
+  "reconstructed_server_sha256": "52f9b2bd984063323de630322c1e7166dee54feabaec0fd9e450241098772944",
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+  "server_sha256": "7841b97352ae997862b1c063de963abe073c4871457ab9ac4be221cb3a888634",
+  "sqlite": {
+    "exit": 0
+  },
+  "sqlite_sha256": "fadebff85425b54f723ee052fa584a4ba7a60e9d4af3a00a3a0f58078a248ce7",
+  "test_log_sha256": "adfb3b9ca05602c98b2ad919b6616e694c7ecc516c73e0af06150a2de5ee773c",
+  "test_names_and_outcomes": [
+    "tests::receipt_text_reports_revision_or_reason_and_keeps_evidence_opt_in ... ok",
+    "tests::receipt_url_escapes_ids_and_requests_evidence_explicitly ... ok",
+    "receipt_http_tests::promotion_conflict_and_receipt_round_trip ... ok"
+  ],
+  "tests": {
+    "exit": 0,
+    "failed": 0,
+    "ignored": 0,
+    "passed": 3
+  }
+}

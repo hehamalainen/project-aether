@@ -1,0 +1,27 @@
+{
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "name": "reviewed",
+  "patch_sha256": "0423a1e17c77dd05ffbdd0aee4769bf0fcce20a12fa54096fdf9c15f241c524b",
+  "pg": {
+    "exit": 0
+  },
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+  "server_sha256": "9cdcee449188763efef015e4e7f353800470ff65d63b3d201be2b5824878c5e0",
+  "sqlite": {
+    "exit": 0
+  },
+  "sqlite_sha256": "4cf490f489f29d6310e222c2dbd9d0d3fe0f909816648c37debb33860f31cf09",
+  "test_log_sha256": "98eb104ef5372ba9ace7d1da44daed5924848d6aec7a59619d49f69e033972f1",
+  "test_names_and_outcomes": [
+    "receipt::tests::history_is_distinct_from_current_status_and_missing_records ... ok",
+    "receipt::tests::inclusion_survives_retry_and_large_evidence_is_opt_in ... ok",
+    "receipt::tests::rejection_and_supersession_use_the_subjects_own_evidence ... ok",
+    "receipt::tests::unknown_subjects_and_foreign_snapshots_are_isolated ... ok"
+  ],
+  "tests": {
+    "exit": 0,
+    "failed": 0,
+    "ignored": 0,
+    "passed": 4
+  }
+}

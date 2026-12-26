@@ -1,0 +1,184 @@
+{
+  "argv": [
+    "cargo",
+    "test",
+    "--manifest-path",
+    "aether-rs/Cargo.toml",
+    "--offline",
+    "--locked",
+    "--workspace",
+    "--no-fail-fast",
+    "--",
+    "--test-threads=1"
+  ],
+  "tests": [
+    "promotion_orchestrator::tests::test_intake_to_materialization_rejects_outside_storage_writes_and_git_aliases",
+    "promotion_orchestrator::tests::test_orchestration_semantic_overlap_exclusion",
+    "promotion_orchestrator::tests::test_vacuum_before_materialization",
+    "promotion_orchestrator::tests::test_vacuum_before_materialization_bounded",
+    "receipt_exhaustive_decision_invariants",
+    "receipt_http_tests::promotion_conflict_and_receipt_round_trip",
+    "receipt_inclusion_takes_precedence",
+    "security_tests::test_is_authorized_request_enforces_api_token",
+    "security_tests::test_resolve_and_validate_bind_host_enforces_loopback_default",
+    "sqlite::receipt_batch_gate_scope_and_unmodified_logs",
+    "sqlite::receipt_stale_status_old_history_and_exact_ids",
+    "sqlite::receipt_status_and_specific_event_reasons",
+    "structured_doc::tests::test_deterministic_tokenization_roundtrip",
+    "structured_doc::tests::test_state_transition_kill_crdt",
+    "structured_doc::tests::test_structured_doc_roundtrip_edge_cases",
+    "structured_doc::tests::test_token_mapping_stability_under_shifts",
+    "structured_doc::tests::test_token_rga_document_roundtrip",
+    "structured_doc::tests::test_token_rga_merge_concurrency",
+    "test_associativity",
+    "test_boundary_hunks_splicing",
+    "test_bounded_alignment_fallback",
+    "test_bounded_alignment_matches_full",
+    "test_bounded_alignment_overlap_margin",
+    "test_bounded_vacuum_forked_frontier_preserves",
+    "test_bounded_vacuum_linear_frontier_vacuums",
+    "test_commutativity",
+    "test_crdt_adversarial_chaos",
+    "test_frontier_different_insertion_order_cas_equal",
+    "test_full_file_replacement_wildcards",
+    "test_idempotence",
+    "test_inside_token_splitting",
+    "test_meet_frontier_empty",
+    "test_meet_frontier_forked",
+    "test_meet_frontier_single_branch",
+    "test_merge_imported_vacuum_removes_elements",
+    "test_merge_imported_vacuum_rewrites_parents",
+    "test_merge_imported_vacuum_with_pending_drain_interaction",
+    "test_merge_multihop_redirect_does_not_strand",
+    "test_merge_pending_drain_does_not_duplicate_ops",
+    "test_multi_node_deletions_fallback",
+    "test_random_merge_order_convergence",
+    "test_raw_wildcard_conflict",
+    "test_rejects_duplicate_dot_mismatch",
+    "test_rejects_self_invalid_causality",
+    "test_replace_tokens_alignment",
+    "test_same_region_exclusion",
+    "test_simulation_zero_merge_frequency",
+    "test_stochastic_compaction_efficiency",
+    "test_vacuum",
+    "test_vacuum_anti_resurrection_merge",
+    "test_vacuum_interval_merge_compression",
+    "test_vacuum_merge_drains_stranded_pending_inserts",
+    "test_vacuum_merge_drains_stranded_pending_rekey",
+    "test_vacuum_serde_roundtrip",
+    "test_vacuum_stale_insert_with_vacuumed_parent",
+    "test_vacuum_tombstones_cross_replica_parent",
+    "test_vacuum_tombstones_elements_order",
+    "test_vacuum_tombstones_operations_log",
+    "test_vacuum_tombstones_transitive",
+    "test_width_cap_allows_at_limit",
+    "test_width_cap_default_constant",
+    "test_width_cap_dominance_pruning_allows_append",
+    "test_width_cap_rejects_over_limit",
+    "tests::receipt_text_reports_revision_or_reason_and_keeps_evidence_opt_in",
+    "tests::receipt_url_escapes_ids_and_requests_evidence_explicitly",
+    "trust_service::tests::test_logit_and_sigmoid_parity",
+    "trust_service::tests::test_trust_service_math_parity",
+    "wasm_parser::tests::test_wasm_benchmark_runs_and_measures"
+  ],
+  "variants": [
+    {
+      "change": "unchanged",
+      "core_sha256": "b119300ff3c4abcc0645d731ce89e508f64f210c6e6ceb86977abe0297fc5471",
+      "exit": 0,
+      "failed": [],
+      "passed": 68,
+      "verus_errors": 0,
+      "verus_exit": 0
+    },
+    {
+      "change": "match prefixes",
+      "core_sha256": "922b0940434c177b759a34fd00c9ab45cdabea12caf49efe69fd83fc79e7b601",
+      "exit": 101,
+      "failed": [
+        "sqlite::receipt_batch_gate_scope_and_unmodified_logs"
+      ],
+      "passed": 67,
+      "verus_errors": 1,
+      "verus_exit": 1
+    },
+    {
+      "change": "prefer last inclusion",
+      "core_sha256": "e33296a8c4419a89276e3c5fa7cb952f6909586c3cb744185eb6668c986bd162",
+      "exit": 101,
+      "failed": [
+        "receipt_exhaustive_decision_invariants",
+        "sqlite::receipt_stale_status_old_history_and_exact_ids"
+      ],
+      "passed": 66,
+      "verus_errors": 1,
+      "verus_exit": 1
+    },
+    {
+      "change": "ignore inclusion if active",
+      "core_sha256": "4da714e662d28b760dfbe0aa062d42ff32d4338797c272436d9a5cf7e3568a3e",
+      "exit": 101,
+      "failed": [
+        "receipt_exhaustive_decision_invariants",
+        "receipt_inclusion_takes_precedence"
+      ],
+      "passed": 66,
+      "verus_errors": 1,
+      "verus_exit": 1
+    },
+    {
+      "change": "choose first history row",
+      "core_sha256": "2e287ab76b1b4e222097e64604039ee3ffae68e2d93502d6df7f1900c9f7e6cc",
+      "exit": 101,
+      "failed": [
+        "receipt_exhaustive_decision_invariants",
+        "sqlite::receipt_stale_status_old_history_and_exact_ids"
+      ],
+      "passed": 66,
+      "verus_errors": 1,
+      "verus_exit": 1
+    },
+    {
+      "change": "ignore current sequence",
+      "core_sha256": "b094bf461aea94f28d232e47b3653addca2421e9167bf296d7aa3eaa7db2fe48",
+      "exit": 0,
+      "failed": [],
+      "passed": 68,
+      "verus_errors": 1,
+      "verus_exit": 1
+    },
+    {
+      "change": "claim every batch",
+      "core_sha256": "fc4ba874784c594f5fbda58742a48384b57ba70ebb81f83535475d2c59b1fb79",
+      "exit": 101,
+      "failed": [
+        "sqlite::receipt_batch_gate_scope_and_unmodified_logs"
+      ],
+      "passed": 67,
+      "verus_errors": 1,
+      "verus_exit": 1
+    },
+    {
+      "change": "forget gate errors",
+      "core_sha256": "7ced7f452faac101cb85a16af1891d0f1128c402b6748d856e54d1bc140af470",
+      "exit": 101,
+      "failed": [
+        "sqlite::receipt_batch_gate_scope_and_unmodified_logs"
+      ],
+      "passed": 67,
+      "verus_errors": 1,
+      "verus_exit": 1
+    },
+    {
+      "change": "mask a failure",
+      "core_sha256": "75536bacb436a041683242641b6eb73536a140779ed92fdfcb7ff6a3c7755efc",
+      "exit": 101,
+      "failed": [
+        "sqlite::receipt_batch_gate_scope_and_unmodified_logs"
+      ],
+      "passed": 67,
+      "verus_errors": 1,
+      "verus_exit": 1
+    }
+  ]
+}

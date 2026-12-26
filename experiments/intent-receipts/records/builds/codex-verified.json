@@ -1,0 +1,73 @@
+{
+  "base": "545c0ab361c03fb5bc5a5f239eded6123025560b",
+  "name": "codex-verified",
+  "patch_sha256": "62ed3b652a0bfe12e49ed8808be020f5070c1a9648c5bdf3fec87792c9ce52aa",
+  "pg": {
+    "exit": 0
+  },
+  "proof": {
+    "errors": 0,
+    "exit": 0,
+    "is-verifying-entire-crate": true,
+    "success": true,
+    "verified": 2
+  },
+  "restricted_environment_tests": {
+    "exit": 0,
+    "failed": 0,
+    "ignored": 0,
+    "passed": 3
+  },
+  "rustc": "rustc 1.94.1 (e408947bf 2026-03-25)",
+  "server_sha256": "7e34e81a99b394d11ccbea381f3da51f5d255205fd2de31a74ab3f5fb9b6a348",
+  "sqlite": {
+    "exit": 0
+  },
+  "sqlite_sha256": "06ac82770e623d206ca2e72e30bef86813187f7bb97031070778649ed78429fb",
+  "test_log_sha256": "3b5a7d85401ba61e1218335794567ec5e9df250c1655fc7f585aef00ee7018be",
+  "test_names_and_outcomes": [
+    "promotion_receipt::tests::inclusion_wins_over_pending_status ... ok",
+    "promotion_receipt::tests::pending_without_inclusion_is_pending ... ok",
+    "promotion_receipt::tests::terminal_without_inclusion_is_not_promoted ... ok"
+  ],
+  "tests": {
+    "exit": 0,
+    "failed": 0,
+    "ignored": 0,
+    "passed": 3
+  },
+  "verus_report": {
+    "func-details": {
+      "promotion_receipt_verus::decide": {
+        "failed_proof_notes": [],
+        "obligation_proof_notes": []
+      },
+      "promotion_receipt_verus::pending_implies_no_inclusion_and_pending": {
+        "failed_proof_notes": [],
+        "obligation_proof_notes": []
+      },
+      "promotion_receipt_verus::promoted_implies_inclusion": {
+        "failed_proof_notes": [],
+        "obligation_proof_notes": []
+      }
+    },
+    "verification-results": {
+      "encountered-error": false,
+      "encountered-vir-error": false,
+      "errors": 0,
+      "is-verifying-entire-crate": true,
+      "success": true,
+      "verified": 2
+    },
+    "verus": {
+      "commit": "f1166c42c3decd42c1cca2916ef2880d27cfb7d9",
+      "platform": {
+        "arch": "aarch64",
+        "os": "macos"
+      },
+      "profile": "release",
+      "toolchain": "1.94.0-aarch64-apple-darwin",
+      "version": "0.2026.04.12.f1166c4"
+    }
+  }
+}
