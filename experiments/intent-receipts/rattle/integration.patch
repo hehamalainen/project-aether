@@ -1,0 +1,68 @@
+--- a/aether-rs/crates/services/src/lib.rs
++++ b/aether-rs/crates/services/src/lib.rs
+@@ -4,4 +4,5 @@
+ pub mod receipt_attempts;
+ pub mod receipt_core;
++mod receipt_rattle;
+ pub mod receipt_service;
+ pub mod trust_service;
+--- a/aether-rs/crates/services/src/receipt_service.rs
++++ b/aether-rs/crates/services/src/receipt_service.rs
+@@ -380,6 +380,6 @@
+ }
+ 
+-fn project_head(head: AetherHead, ctx: &Context) -> ReceiptHead {
+-    let (is_canonical, recorded_is_canonical) = core::head_flags(
++async fn project_head(head: AetherHead, ctx: &Context) -> Result<ReceiptHead, Error> {
++    let (is_canonical, recorded_is_canonical) = crate::receipt_rattle::head_flags(
+         ctx.head_id.as_deref().map(str::as_bytes),
+         ctx.head_sequence,
+@@ -387,6 +387,7 @@
+         head.sequence,
+         head.is_canonical,
+-    );
+-    ReceiptHead {
++    )
++    .await?;
++    Ok(ReceiptHead {
+         id: head.id,
+         repo_id: head.repo_id,
+@@ -397,5 +398,5 @@
+         is_canonical,
+         recorded_is_canonical,
+-    }
++    })
+ }
+ 
+@@ -519,11 +520,12 @@
+     .fetch_one(&mut *conn)
+     .await?;
++    let mut projected = Vec::with_capacity(heads.len());
++    for head in heads {
++        projected.push(project_head(head, ctx).await?);
++    }
+     Ok(PromotionReceiptEvidence {
+         proposal,
+         related_promotions,
+-        heads: heads
+-            .into_iter()
+-            .map(|head| project_head(head, ctx))
+-            .collect(),
++        heads: projected,
+         snapshots,
+         operation_nodes,
+@@ -576,5 +578,5 @@
+         let (signals, winner, conflicts) =
+             load_signals(&mut tx, repo, proposal, &ctx, include_evidence).await?;
+-        let decision = core::build_receipt_from_evidence(
++        let decision = crate::receipt_rattle::receipt(
+             &history,
+             &gate_data.gates,
+@@ -584,5 +586,6 @@
+             signals,
+             (ctx.head_id.as_deref().map(str::as_bytes), ctx.head_sequence),
+-        );
++        )
++        .await?;
+         let revision = match decision.revision {
+             Some(rev) => Some(ReachedRevision {

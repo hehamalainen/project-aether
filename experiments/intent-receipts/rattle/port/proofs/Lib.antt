@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.receipt.specs use answer, equal, Row, Id, Gate, Attempt
+from RattleGenerated.Prelude use List, Bool, true, ℕ, ◌≡◌, ◌↔◌
+from Rattle.core.specs.Lemmas.Text.Pattern use same_bytes
+from std.Path use refl
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub exact_bytes : (x y : Id) → (equal x y ≡ true) ↔ (x ≡ y)
+exact_bytes = same_bytes
+
+-- Holding decoded rows, status, target and head fixed, replacing the
+-- archive cannot change the row ordinal, currentness or outcome.
+pub attempts_preserve_selection : (p : List Row) (g : List Gate) (a b : List Attempt)
+    (t : Id) (s r : ℕ) (conf present : Bool) (head : Id) (seq : ℕ) →
+    let x = answer p g a t s r conf present head seq in
+    let y = answer p g b t s r conf present head seq in
+    (x.0 ≡ y.0) × (x.1 ≡ y.1) × (x.2 ≡ y.2)
+attempts_preserve_selection _ _ _ _ _ _ _ _ _ _ _ = (refl, refl, refl)

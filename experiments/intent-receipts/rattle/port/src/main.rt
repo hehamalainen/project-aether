@@ -1,0 +1,202 @@
+#![targets("x86_64-linux")]
+
+mod wire;
+
+type Id = Vec<u8>;
+// Included IDs, excluded IDs, destination head ID, exact sequence bits.
+type Row = (Vec<Id>, Vec<Id>, Id, u64);
+// Has assignee, assignee, belongs to snapshot, gate status.
+type Gate = (bool, Id, bool, u8);
+// Members of a failed run, has assignee, assignee, status history.
+type Attempt = (Vec<Id>, bool, Id, Vec<u8>);
+
+#[total]
+fn same_id(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ specs.equal a.now b.now }
+{
+    a == b
+}
+
+#[total]
+fn contains_id(ids: &[Id], target: &[u8]) -> bool
+    ensures { result ≡ specs.member ids.now target.now }
+{
+    for item in ids {
+        if same_id(item, target) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn is_current(present: bool, head: &[u8], seq: u64, row: &[u8], n: u64) -> bool
+    ensures { result ≡ specs.current present head.now seq row.now n }
+{
+    present && same_id(head, row) && seq == n
+}
+
+#[total]
+fn head_flags(present: bool, head: &[u8], seq: u64, row: &[u8], n: u64, recorded: bool) -> (bool, bool)
+    ensures actual { result.0 ≡ specs.current present head.now seq row.now n }
+    ensures stored { result.1 ≡ recorded }
+{
+    let current = is_current(present, head, seq, row, n);
+    (current, recorded)
+}
+
+#[total]
+fn landing(rows: &[Row], target: &[u8], present: bool, head: &[u8], seq: u64) -> (usize, bool)
+    ensures { result ≡ specs.first rows.now 0 target.now present head.now seq }
+{
+    let mut ordinal = 0usize;
+    let mut hit = (0usize, false);
+    for row in rows {
+        ordinal += 1;
+        if hit.0 == 0 && contains_id(&row.0, target) {
+            hit = (ordinal, is_current(present, head, seq, &row.2, row.3));
+        }
+    }
+    hit
+}
+
+#[total]
+fn excluded(rows: &[Row], target: &[u8]) -> bool
+    ensures { result ≡ specs.excluded rows.now target.now }
+{
+    for row in rows {
+        if contains_id(&row.1, target) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn failed_status(statuses: &[u8]) -> bool
+    ensures { result ≡ specs.status_failure statuses.now }
+{
+    for &state in statuses {
+        if state == 3 || state == 5 {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn applies(assigned: bool, identifier: &[u8], snapshot: bool, target: &[u8]) -> bool
+    ensures { result ≡ specs.applies assigned identifier.now snapshot target.now }
+{
+    if assigned {
+        return same_id(identifier, target);
+    }
+    snapshot
+}
+
+#[total]
+fn gate_failure(gates: &[Gate], target: &[u8]) -> bool
+    ensures { result ≡ specs.gate_failure gates.now target.now }
+{
+    for gate in gates {
+        if applies(gate.0, &gate.1, gate.2, target) && (gate.3 == 3 || gate.3 == 5) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn relevant(attempt: &Attempt, target: &[u8]) -> bool
+    ensures { result ≡ specs.attributable attempt.now target.now }
+{
+    if !contains_id(&attempt.0, target) {
+        return false;
+    }
+    if attempt.1 && !same_id(&attempt.2, target) {
+        return false;
+    }
+    failed_status(&attempt.3)
+}
+
+#[total]
+fn archived(attempts: &[Attempt], target: &[u8]) -> bool
+    ensures { result ≡ specs.archived attempts.now target.now }
+{
+    for attempt in attempts {
+        if relevant(attempt, target) {
+            return true;
+        }
+    }
+    false
+}
+
+#[total]
+fn outcome(made_it_in: bool, status: u8) -> u8
+    ensures { result ≡ specs.outcome made_it_in status }
+{
+    if made_it_in {
+        return 1;
+    }
+    if status <= 2 { 2 } else { 3 }
+}
+
+#[total]
+fn fallback(status: u8, failed: bool, out: bool) -> u8
+    ensures { result ≡ specs.fallback status failed out }
+{
+    if failed {
+        return 2;
+    }
+    if out {
+        return 8;
+    }
+    if status == 4 { 7 } else { 1 }
+}
+
+#[total]
+fn reason(status: u8, rejection: u8, conflict: bool, failed: bool, out: bool) -> u8
+    ensures { result ≡ specs.reason status rejection conflict failed out }
+{
+    if status == 3 {
+        return 9;
+    }
+    if status == 5 {
+        return 6;
+    }
+    if status == 6 {
+        return if conflict { 4 } else { 5 };
+    }
+    if status == 4 && rejection == 1 {
+        return 3;
+    }
+    if status == 4 && rejection == 0 {
+        return 2;
+    }
+    fallback(status, failed, out)
+}
+
+#[total]
+fn receipt(
+    rows: &[Row], gates: &[Gate], attempts: &[Attempt], target: &[u8],
+    status: u8, rejection: u8, conflict: bool, present: bool, head: &[u8], seq: u64,
+) -> (usize, bool, u8, u8)
+    ensures {
+        result ≡ specs.answer rows.now gates.now attempts.now target.now
+            status rejection conflict present head.now seq
+    }
+{
+    let hit = landing(rows, target, present, head, seq);
+    let code = outcome(hit.0 != 0, status);
+    if hit.0 != 0 {
+        return (hit.0, hit.1, code, 0);
+    }
+    let failure = gate_failure(gates, target) || archived(attempts, target);
+    let why = reason(status, rejection, conflict, failure, excluded(rows, target));
+    (hit.0, hit.1, code, why)
+}
+
+#[unconfined]
+fn main() {
+    wire::run();
+}

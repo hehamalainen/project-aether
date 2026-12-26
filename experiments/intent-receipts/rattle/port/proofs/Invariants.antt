@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+use Rattle.receipt.crate.given as given
+from Rattle.receipt.specs use member, first, excluded as any_out, status_failure, gate_failure as bad_gate,
+    archived as past
+from RattleGenerated.Prelude use cond, eqb, false, length, ◌+◌, ◌≡◌, ◌≤◌
+
+abbrev pub contains_id {𝓁} : given.contains_id-given {𝓁, _}
+contains_id = record {
+    loop-item = λ now. member now.item-iterator now.target.now ≡ member now.ids.now now.target.now;
+}
+
+abbrev pub landing {𝓁} : given.landing-given {𝓁, _}
+landing = record {
+    loop-row = λ now.
+        (now.ordinal + length now.row-iterator ≡ length now.rows.now)
+        × (now.hit.0 ≡ 0 → now.hit.1 ≡ false)
+        × (cond (eqb now.hit.0 0)
+              (first now.row-iterator now.ordinal now.target.now now.present now.head.now now.seq)
+              now.hit ≡ first now.rows.now 0 now.target.now now.present now.head.now now.seq);
+}
+
+abbrev pub excluded {𝓁} : given.excluded-given {𝓁, _}
+excluded = record {
+    loop-row = λ now. any_out now.row-iterator now.target.now ≡ any_out now.rows.now now.target.now;
+}
+
+abbrev pub failed_status {𝓁} : given.failed_status-given {𝓁, _}
+failed_status = record {
+    loop-state = λ now. status_failure now.state-iterator ≡ status_failure now.statuses.now;
+}
+
+abbrev pub gate_failure {𝓁} : given.gate_failure-given {𝓁, _}
+gate_failure = record {
+    loop-gate = λ now. bad_gate now.gate-iterator now.target.now ≡ bad_gate now.gates.now now.target.now;
+}
+
+abbrev pub archived {𝓁} : given.archived-given {𝓁, _}
+archived = record {
+    loop-attempt = λ now. past now.attempt-iterator now.target.now ≡ past now.attempts.now now.target.now;
+}

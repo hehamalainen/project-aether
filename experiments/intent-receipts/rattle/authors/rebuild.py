@@ -82,7 +82,7 @@ def audit():
         check(max(s["start"] for s in states) < min(s["end"] for s in states), "sessions did not overlap")
 
 
-def host(arm, root, target):
+def host(arm, root, target, full=False):
     folder = root.parent
     env = {k: v for k, v in os.environ.items() if not k.startswith(("AETHER_", "PG"))
            and k not in ("DATABASE_URL", "SQLX_OFFLINE_DIR")}
@@ -97,7 +97,7 @@ def host(arm, root, target):
     report = {"arm": arm, "rustc": sp.check_output(["rustc", "-V"], text=True).strip()}
     before = g.manifest(g.current_source(root))
     for mode, args in [
-        ("sqlite", ["test", *base, "--workspace", "receipt"]),
+        ("sqlite", ["test", *base, "--workspace", *([] if full else ["receipt"])]),
         ("postgres", ["check", *base, "-p", "server", "--no-default-features", "--features",
                       "db-postgres", "--tests"]),
     ]:
@@ -121,6 +121,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--host", action="store_true", help="Run filtered SQLite tests and check the PG build")
+    parser.add_argument("--full", action="store_true", help="Run the full SQLite suite with --host")
     args = parser.parse_args()
     out = args.out.resolve()
     if out.exists() or out.is_relative_to(g.REPO):
@@ -130,7 +131,7 @@ def main():
         root = out / arm / "source"
         restore(arm, root, files)
         if args.host:
-            host(arm, root, out / "target")
+            host(arm, root, out / "target", args.full)
 
 
 if __name__ == "__main__":

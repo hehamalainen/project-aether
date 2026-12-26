@@ -1,0 +1,88 @@
+-- The promotion order is the supplied order. A positive ordinal indexes
+-- this list starting at one. Zero means the proposal never landed.
+from Prim.Native.Nat use ℕ, ◌+◌
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub Id : Type 0
+Id = List ℕ
+
+abbrev pub Row : Type 0
+Row = List Id × List Id × Id × ℕ
+
+abbrev pub Gate : Type 0
+Gate = Bool × Id × Bool × ℕ
+
+abbrev pub Attempt : Type 0
+Attempt = List Id × Bool × Id × List ℕ
+
+abbrev pub equal : Id → Id → Bool
+equal = list_eq (λ x y. is_eq (nat_cmp x y))
+
+abbrev pub member : List Id → Id → Bool
+member [] _ = false
+member (x ∷ xs) t = equal x t || member xs t
+
+abbrev pub current : Bool → Id → ℕ → Id → ℕ → Bool
+current present head seq row n = present && equal head row && eqb seq n
+
+abbrev pub first : List Row → ℕ → Id → Bool → Id → ℕ → ℕ × Bool
+first [] _ _ _ _ _ = (0, false)
+first (r ∷ rs) n t present head seq =
+    cond (member r.0 t)
+      (n + 1, current present head seq r.2 r.3)
+      (first rs (n + 1) t present head seq)
+
+abbrev pub excluded : List Row → Id → Bool
+excluded [] _ = false
+excluded (r ∷ rs) t = member r.1 t || excluded rs t
+
+-- The two relevant states are FAIL (3) and ERROR (5).
+abbrev pub bad : ℕ → Bool
+bad x = eqb x 3 || eqb x 5
+
+abbrev pub status_failure : List ℕ → Bool
+status_failure [] = false
+status_failure (x ∷ xs) = bad x || status_failure xs
+
+abbrev pub applies : Bool → Id → Bool → Id → Bool
+applies assigned identifier snapshot t = cond assigned (equal identifier t) snapshot
+
+abbrev pub gate_failure : List Gate → Id → Bool
+gate_failure [] _ = false
+gate_failure (g ∷ gs) t = (applies g.0 g.1 g.2 t && bad g.3) || gate_failure gs t
+
+abbrev pub attributable : Attempt → Id → Bool
+attributable a t = member a.0 t && applies a.1 a.2 true t && status_failure a.3
+
+abbrev pub archived : List Attempt → Id → Bool
+archived [] _ = false
+archived (a ∷ rest) t = attributable a t || archived rest t
+
+-- Status 0/1/2 is active, 3 promoted, 4 rejected, 5 quarantined, 6 superseded.
+-- A landing overrides every later status. Reasons are described in the wire table.
+abbrev pub outcome : Bool → ℕ → ℕ
+outcome landed s = cond landed 1 (cond (ltb s 3) 2 3)
+
+abbrev pub fallback : ℕ → Bool → Bool → ℕ
+fallback s failed out = cond failed 2 (cond out 8 (cond (eqb s 4) 7 1))
+
+abbrev pub reason : ℕ → ℕ → Bool → Bool → Bool → ℕ
+reason s rejection conflict failed out =
+    cond (eqb s 3) 9
+      (cond (eqb s 5) 6
+        (cond (eqb s 6) (cond conflict 4 5)
+          (cond (eqb s 4 && eqb rejection 1) 3
+            (cond (eqb s 4 && eqb rejection 0) 2 (fallback s failed out)))))
+
+abbrev pub answer : List Row → List Gate → List Attempt → Id → ℕ → ℕ → Bool
+    → Bool → Id → ℕ → ℕ × Bool × ℕ × ℕ
+answer rows gates attempts t s rejection conflict present head seq =
+    let hit = first rows 0 t present head seq in
+    let landed = not (eqb hit.0 0) in
+    let failed = gate_failure gates t || archived attempts t in
+    (hit.0, hit.1, outcome landed s,
+      cond landed 0 (reason s rejection conflict failed (excluded rows t)))
