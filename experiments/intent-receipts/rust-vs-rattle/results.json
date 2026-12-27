@@ -1,0 +1,225 @@
+{
+  "comparison": {
+    "first_drafts": {
+      "Rattle": {
+        "codex-conventional": {
+          "elapsed_seconds": 647,
+          "provider_output_tokens": 13566
+        },
+        "codex-verified": {
+          "elapsed_seconds": 602,
+          "provider_output_tokens": 14267
+        },
+        "google-conventional": {
+          "elapsed_seconds": 740,
+          "provider_output_tokens": 100967
+        },
+        "google-verified": {
+          "elapsed_seconds": 956,
+          "provider_output_tokens": 149514
+        }
+      },
+      "Rust": {
+        "codex-conventional": {
+          "elapsed_seconds": 368,
+          "provider_output_tokens": 11298
+        },
+        "codex-verified": {
+          "elapsed_seconds": 336,
+          "provider_output_tokens": 11919
+        },
+        "google-conventional": {
+          "elapsed_seconds": 764,
+          "provider_output_tokens": 108841
+        },
+        "google-verified": {
+          "elapsed_seconds": 880,
+          "provider_output_tokens": 131409
+        }
+      }
+    },
+    "paired_faults": 14,
+    "product": {
+      "Rattle": {
+        "decrease": "82.30%",
+        "failed_gate_records": 6,
+        "filtered_tokens": 1519,
+        "list_response_tokens": 42971,
+        "postgres_tests": 76,
+        "receipt_response_tokens": 7606,
+        "retry_answers": 20,
+        "retry_diagnostics": 18,
+        "sqlite_tests": 73,
+        "status_or_revision": 66
+      },
+      "Rust": {
+        "decrease": "82.19%",
+        "failed_gate_records": 6,
+        "filtered_tokens": 1520,
+        "list_response_tokens": 42819,
+        "postgres_tests": 75,
+        "receipt_response_tokens": 7627,
+        "retry_answers": 20,
+        "retry_diagnostics": 18,
+        "sqlite_tests": 72,
+        "status_or_revision": 66
+      }
+    }
+  },
+  "lines": {
+    "Rattle": {
+      "port/proofs/Invariants.antt": 42,
+      "port/proofs/Lib.antt": 21,
+      "port/specs/Lib.antt": 88,
+      "port/src/main.rt": 202,
+      "port/src/wire.rt": 106,
+      "receipt_rattle.rs": 227
+    },
+    "Rust": {
+      "receipt_core.rs": 537,
+      "receipt_verus.rs": 4
+    }
+  },
+  "original_submissions": {
+    "hybrid": 34,
+    "rust": 22
+  },
+  "rattle_difference": {
+    "different_bytes": 13729,
+    "expected_sha256": "92b959b10191f1bcd7694235843d5c7a63bfc8f37226ccc5e7bff5892451d158",
+    "first_mismatch": 11976,
+    "observed_sha256": "834dfa51d01a49ac9427a7c0e539dcab5d1516a253f1447856e882dd5ddb7c73",
+    "reference": "0001",
+    "request": "02010100000000000000480200000000000000010000000000000048010000000000000001",
+    "size": 1202059,
+    "vector_sha256": "3762ad3cdff9ae9430bb591c951e69ee0e2f08588f3a02247723494f830ceb04",
+    "weaker": "0101"
+  },
+  "rust": {
+    "all_contracts_changed": {
+      "edits": [
+        "receipt-code",
+        "flags-code",
+        "receipt-contract",
+        "flags-contract",
+        "selection-contract"
+      ],
+      "runtime": {
+        "answer_hex": "0101",
+        "by_family": {
+          "flags": 280,
+          "long": 9,
+          "matrix": 13440
+        },
+        "changed": 13729,
+        "output_sha256": "834dfa51d01a49ac9427a7c0e539dcab5d1516a253f1447856e882dd5ddb7c73"
+      },
+      "sha256": "ca4663145a3b3d93ff272dd134aa87e1628ce9ce40310457a059d81649d2b06a",
+      "verus": {
+        "errors": 0,
+        "exit": 0,
+        "success": true,
+        "verified": 27
+      }
+    },
+    "both_code_paths": {
+      "edits": [
+        "receipt-code",
+        "flags-code"
+      ],
+      "runtime": {
+        "answer_hex": "0101",
+        "by_family": {
+          "flags": 280,
+          "long": 9,
+          "matrix": 13440
+        },
+        "changed": 13729,
+        "output_sha256": "834dfa51d01a49ac9427a7c0e539dcab5d1516a253f1447856e882dd5ddb7c73"
+      },
+      "sha256": "d5240abad5cb09a4b9f0c558fe1ee46f4e28639af9673dae498f6cedf88558b3",
+      "verus": {
+        "errors": 2,
+        "exit": 1,
+        "success": false,
+        "verified": 25
+      }
+    },
+    "local_contracts_changed": {
+      "edits": [
+        "receipt-code",
+        "flags-code",
+        "receipt-contract",
+        "flags-contract"
+      ],
+      "runtime": {
+        "answer_hex": "0101",
+        "by_family": {
+          "flags": 280,
+          "long": 9,
+          "matrix": 13440
+        },
+        "changed": 13729,
+        "output_sha256": "834dfa51d01a49ac9427a7c0e539dcab5d1516a253f1447856e882dd5ddb7c73"
+      },
+      "sha256": "1a59dc6844e53d9d0b2f4db118feb6f7dde912bb3fffbf92b9b04fbc7cbdf73f",
+      "verus": {
+        "errors": 1,
+        "exit": 1,
+        "success": false,
+        "verified": 26
+      }
+    },
+    "original": {
+      "edits": [],
+      "runtime": {
+        "answer_hex": "0001",
+        "by_family": {},
+        "changed": 0,
+        "output_sha256": "92b959b10191f1bcd7694235843d5c7a63bfc8f37226ccc5e7bff5892451d158"
+      },
+      "sha256": "d478796f06f71106e5d4fc6962d9ba505653d419e0fd496a70eb4093f97bdad6",
+      "verus": {
+        "errors": 0,
+        "exit": 0,
+        "success": true,
+        "verified": 27
+      }
+    },
+    "published_rust_fault": {
+      "edits": [
+        "receipt-code"
+      ],
+      "runtime": {
+        "answer_hex": "0001",
+        "by_family": {
+          "long": 9,
+          "matrix": 13440
+        },
+        "changed": 13449,
+        "output_sha256": "325c484922950e24515e4075e97f2a11a92ab4b2d8006d048f920d42620f97f2"
+      },
+      "sha256": "36b2eb7756c71dc3e0fdc59ddd1ae41e66cbec2a7e01ef6778f64d2f9cc09f80",
+      "verus": {
+        "errors": 1,
+        "exit": 1,
+        "success": false,
+        "verified": 26
+      }
+    }
+  },
+  "source_revision": "8b4e89f020efd09dd8a333f320e1752d13eb4ee0",
+  "vectors": {
+    "cases": 111569,
+    "expected_sha256": "92b959b10191f1bcd7694235843d5c7a63bfc8f37226ccc5e7bff5892451d158",
+    "families": {
+      "flags": 2800,
+      "ids": 1225,
+      "long": 24,
+      "matrix": 107520
+    },
+    "input_bytes": 19577783,
+    "input_sha256": "3762ad3cdff9ae9430bb591c951e69ee0e2f08588f3a02247723494f830ceb04",
+    "output_bytes": 1202059
+  }
+}

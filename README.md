@@ -10,6 +10,8 @@ For the detailed documentation index, artifact provenance, and historical benchm
 
 In Aether, agents propose changes and the repository decides which ones to accept. What happens if an agent proves that its code follows a specification, but the specification gets the request wrong?
 
+**[Rust vs. Rattle in Aether](experiments/intent-receipts/rust-vs-rattle/README.md)** Both proof checkers caught 14 deliberate code faults. After we weakened the definition too, both proofs passed and the same 13,729 answers changed. Replay five Rust variants and compare them with the Rattle run using Git and Python.
+
 **[Can a formally verified change still miss the request?](experiments/intent-receipts/README.md)** We gave Codex and Google the same request for a short promotion receipt. Aether verified and promoted the Rust decision code. Six live requests exposed a missing explanation. Replay both development paths, the first failure and the repair using the saved Git inputs.
 
 **[What if the agent changes the rule as well as the code?](experiments/intent-receipts/rattle/README.md)** We repeated the receipt experiment with [Anthropic’s Rattle and AnTT](https://github.com/anthropics/rattle). The proof passed against a weaker rule. A separate comparison with the earlier behavior stopped promotion. [Replay the counterexample from Git](experiments/intent-receipts/rattle/REPRODUCE.md).

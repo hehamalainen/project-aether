@@ -1,0 +1,9 @@
+--- a/aether-rs/crates/services/src/receipt_core.rs
++++ b/aether-rs/crates/services/src/receipt_core.rs
+@@ -324,5 +324,5 @@
+ pub fn is_current_head(current_id: Option<&[u8]>, sequence: i64, promotion: &Promotion) -> bool {
+     match current_id {
+-        Some(id) => same_id(id, &promotion.to_head_id) && sequence == promotion.to_head_sequence,
++        Some(id) => same_id(id, &promotion.to_head_id),
+         None => false,
+     }

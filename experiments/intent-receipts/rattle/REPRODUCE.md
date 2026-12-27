@@ -2,6 +2,8 @@
 
 Use a normal unprivileged user on a disposable development machine with local storage. The optional live part builds and executes code and starts private servers. Inspect the sources first. The runner assumes a trusted operator and a private build directory. Keep credentials, other repositories and production databases out of the lab.
 
+The [follow-up comparison](../rust-vs-rattle/README.md) tests the corresponding changes in Rust. It also explains how to rerun Verus on all five Rust variants.
+
 ## 1. Replay without a compiler
 
 Use a **full clone**. A ZIP or shallow clone can lack the starting revision and checkpoints. These shell examples share a working directory and variables.

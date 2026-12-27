@@ -1,0 +1,17 @@
+error: postcondition not satisfied
+   --> aether-rs/crates/services/src/receipt_core.rs:319:13
+    |
+319 |       ensures result <==> match current_id {
+    |  _____________^
+320 | |         Some(id) => id@ == promotion.to_head_id@ && sequence == promotion.to_head_sequence,
+321 | |         None => false,
+322 | |     },
+    | |_____^ failed this postcondition
+...
+325 | /     match current_id {
+326 | |         Some(id) => same_id(id, &promotion.to_head_id),
+327 | |         None => false,
+328 | |     }
+    | |_____- at the end of the function body
+
+error: aborting due to 1 previous error

@@ -6,6 +6,8 @@ This is a follow-up to [the Rust experiment](../README.md). The same person appr
 
 > Let agents ask Aether for a short promotion receipt. Tell me whether my change made it in, which revision it reached, or why it didn’t. Keep the full evidence available and never change what gets promoted.
 
+**[What happened when we changed the Rust rule too?](../rust-vs-rattle/README.md)** We repeated this control locally with five Rust variants. Weakening every matching requirement produced the same 13,729 changed answers as Rattle. Only the Rattle version went through the live refusal trial.
+
 ## Reproduce the evidence
 
 Use a full Git clone and Python 3.11 or later. These commands need no API keys, package installation, running server or model.

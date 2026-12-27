@@ -10,6 +10,8 @@ Four fresh sessions started from the same public Aether revision. One Codex and 
 
 **[We tried the same request with Rattle and AnTT](rattle/README.md).** The working port matched Rust on 111,569 generated inputs. When we deliberately weakened the code and its mathematical definition together, Rattle proved the changed behavior. A separate comparison stopped the promotion. [Replay both outcomes](rattle/REPRODUCE.md).
 
+**[Compare Rust and Rattle on the same faulty rule](rust-vs-rattle/README.md)**. The five Rust controls show why weakening both helper contracts still failed one outer requirement. The replay compares the new Rust results with the earlier Rattle build.
+
 ## Try it from Git
 
 Use a **full clone** which includes the study commits and their parent. Run from the repository root with Git and Python 3.11 or later.

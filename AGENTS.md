@@ -37,6 +37,8 @@ Run `python3 -B experiments/intent-receipts/verify.py` from a full clone for the
 
 Run `python3 -B -S experiments/intent-receipts/rattle/verify.py` for the [Rattle follow-up](experiments/intent-receipts/rattle/README.md). Run `python3 -B -S experiments/intent-receipts/rattle/counterexample.py` to recreate the changed head decision. The [replication guide](experiments/intent-receipts/rattle/REPRODUCE.md) separates offline evidence, native Linux proofs, PostgreSQL and optional live author sessions.
 
+Run `python3 -B -S experiments/intent-receipts/rust-vs-rattle/compare.py` from a full clone for the [Rust and Rattle comparison](experiments/intent-receipts/rust-vs-rattle/README.md). Run the adjacent `test_comparison.py` for regression checks. Add `--rust --verus /absolute/path/to/verus` to the comparison command to run all five Rust variants and recheck their proofs. The Rattle measurements come from the pinned Git study.
+
 ### Offline proof experiment
 
 Run `python3 -B experiments/proof-retry-cost/audit.py` for the six token comparisons. Run `python3 -B experiments/proof-retry-cost/verification/replay.py` to reconstruct the two proof edits or add `--verus /absolute/path/to/verus` to verify them. See the [experiment guide](experiments/proof-retry-cost/README.md) for scope and toolchain details. These commands do not call models.

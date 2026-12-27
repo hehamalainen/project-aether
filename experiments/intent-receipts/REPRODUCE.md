@@ -4,6 +4,8 @@ For the separate [Rattle and AnTT follow-up](rattle/REPRODUCE.md), use the same 
 
 The experiment has three different replication targets. The recorded evidence should replay exactly. Rebuilding and executing the same source should reproduce the behavior, with new IDs, times and token counts. Fresh model sessions produce new observations and may reach different solutions.
 
+The [Rust and Rattle comparison](rust-vs-rattle/README.md) uses the same full clone. Run `python3 -B -S experiments/intent-receipts/rust-vs-rattle/compare.py` from its root for the five Rust variants and matched Rattle results.
+
 ## 1. Check the saved Git evidence
 
 Use an unprivileged user. Choose a local, nonsynced working directory. Start with the public repository. An existing complete Git bundle also works in place of the URL.

@@ -1,0 +1,38 @@
+--- a/aether-rs/crates/services/src/receipt_core.rs
++++ b/aether-rs/crates/services/src/receipt_core.rs
+@@ -318,5 +318,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+     ensures result <==> match current_id {
+-        Some(id) => id@ == promotion.to_head_id@ && sequence == promotion.to_head_sequence,
++        Some(id) => id@ == promotion.to_head_id@,
+         None => false,
+     },
+@@ -324,5 +324,5 @@
+ pub fn is_current_head(current_id: Option<&[u8]>, sequence: i64, promotion: &Promotion) -> bool {
+     match current_id {
+-        Some(id) => same_id(id, &promotion.to_head_id) && sequence == promotion.to_head_sequence,
++        Some(id) => same_id(id, &promotion.to_head_id),
+         None => false,
+     }
+@@ -371,6 +371,5 @@
+                 (exists|i: int| first_at(p,t,i) && (#[trigger] p[i]) == *rev.promotion)
+                 && (rev.is_current_head <==> match head.0 {
+-                    Some(id) => id@ == rev.promotion.to_head_id@
+-                        && head.1 == rev.promotion.to_head_sequence,
++                    Some(id) => id@ == rev.promotion.to_head_id@,
+                     None => false,
+                 })
+@@ -458,5 +457,5 @@
+     ensures result.1 == recorded,
+         result.0 <==> match current_id {
+-            Some(id) => id@ == row_id@ && sequence == row_sequence,
++            Some(id) => id@ == row_id@,
+             None => false,
+         },
+@@ -470,5 +469,5 @@
+ ) -> (bool, bool) {
+     let current = match current_id {
+-        Some(id) => same_id(id, row_id) && sequence == row_sequence,
++        Some(id) => same_id(id, row_id),
+         None => false,
+     };
